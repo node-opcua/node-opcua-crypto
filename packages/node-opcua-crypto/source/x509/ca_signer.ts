@@ -22,6 +22,7 @@
 // ---------------------------------------------------------------------------------------------------------------------
 import { buildPublicKey } from "./_build_public_key.js";
 import { getCrypto } from "./_crypto.js";
+import { signingAlgorithmOfKey } from "./_key_algorithm.js";
 
 /**
  * The signing algorithm a {@link CaSigner} operates under. This travels with
@@ -371,7 +372,10 @@ export interface ResolvedCaKeyPair {
  * Resolves a `CryptoKey | CaSigner` into the key pair and per-call `crypto`
  * a CSR or self-signed-certificate generator needs.
  *
- * For a raw `CryptoKey` the public half is derived from the private one.
+ * For a raw `CryptoKey` the public half is derived from the private one,
+ * and the signing algorithm is read from the key: RSASSA-PKCS1-v1_5 with
+ * SHA-256 for an RSA key, ECDSA with the hash of its curve for an elliptic
+ * curve key.
  * For a {@link CaSigner} it comes from `getPublicKey()` — the only way to
  * obtain it when the private key lives in an HSM and cannot be exported.
  */
@@ -390,6 +394,6 @@ export async function resolveCaKeyPair(
     return {
         crypto: baseCrypto as Crypto,
         keys: { privateKey: key, publicKey: await buildPublicKey(key) },
-        signingAlgorithm: { name: "RSASSA-PKCS1-v1_5", hash: { name: "SHA-256" } },
+        signingAlgorithm: signingAlgorithmOfKey(key),
     };
 }

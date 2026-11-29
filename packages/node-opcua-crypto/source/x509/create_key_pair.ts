@@ -21,11 +21,35 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // ---------------------------------------------------------------------------------------------------------------------
 import { getCrypto, x509 } from "./_crypto.js";
+import {
+    type EcPrivateKeyAlgorithm,
+    type RsaModulusLength,
+    readPkcs8KeyAlgorithm,
+    toWebCryptoCurveName,
+} from "./_key_algorithm.js";
+
+export type { EcNamedCurve, EcPrivateKeyAlgorithm, RsaModulusLength } from "./_key_algorithm.js";
 
 const ENCRYPTED_PEM_HEADER = "-----BEGIN ENCRYPTED PRIVATE KEY-----";
+const SEC1_PEM_HEADER = "-----BEGIN EC PRIVATE KEY-----";
 
-export async function generateKeyPair(modulusLength: 1024 | 2048 | 3072 | 4096 = 2048): Promise<CryptoKeyPair> {
+/**
+ * generate a pair of private/public keys.
+ *
+ * A number asks for an RSA key of that length in bits;
+ * `{ type: "ec", namedCurve: "prime256v1" }` asks for an elliptic curve key.
+ */
+export async function generateKeyPair(keyAlgorithm: RsaModulusLength | EcPrivateKeyAlgorithm = 2048): Promise<CryptoKeyPair> {
     const crypto = getCrypto();
+
+    if (typeof keyAlgorithm !== "number") {
+        if (keyAlgorithm?.type !== "ec") {
+            throw new Error(`generateKeyPair: unsupported key algorithm ${JSON.stringify(keyAlgorithm)}`);
+        }
+        const ecAlg: EcKeyGenParams = { name: "ECDSA", namedCurve: toWebCryptoCurveName(keyAlgorithm.namedCurve) };
+        return (await crypto.subtle.generateKey(ecAlg, true, ["sign", "verify"])) as CryptoKeyPair;
+    }
+    const modulusLength = keyAlgorithm;
 
     const alg: RsaHashedKeyGenParams = {
         name: "RSASSA-PKCS1-v1_5",
@@ -39,10 +63,11 @@ export async function generateKeyPair(modulusLength: 1024 | 2048 | 3072 | 4096 =
 }
 
 /**
- *  generate a pair of private/public keys of length 1024,2048, 3072, or 4096 bits
+ *  generate a private key: RSA of length 1024, 2048, 3072 or 4096 bits,
+ *  or on an elliptic curve (see {@link generateKeyPair})
  */
-export async function generatePrivateKey(modulusLength: 1024 | 2048 | 3072 | 4096 = 2048): Promise<CryptoKey> {
-    return (await generateKeyPair(modulusLength)).privateKey;
+export async function generatePrivateKey(keyAlgorithm: RsaModulusLength | EcPrivateKeyAlgorithm = 2048): Promise<CryptoKey> {
+    return (await generateKeyPair(keyAlgorithm)).privateKey;
 }
 
 /**
@@ -55,8 +80,21 @@ export async function privateKeyToPEM(privateKey: CryptoKey) {
     return { privPem, privDer };
 }
 
+/**
+ * import a PKCS#8 private key. The key says itself whether it is an RSA key
+ * or an elliptic curve one, and on which curve.
+ */
 export async function derToPrivateKey(privDer: ArrayBuffer): Promise<CryptoKey> {
     const crypto = getCrypto();
+
+    const keyAlgorithm = readPkcs8KeyAlgorithm(privDer);
+    if (keyAlgorithm?.algorithm === "ecPublicKey") {
+        if (!keyAlgorithm.namedCurve) {
+            throw new Error("derToPrivateKey: the elliptic curve key does not name its curve");
+        }
+        const ecAlg: EcKeyImportParams = { name: "ECDSA", namedCurve: toWebCryptoCurveName(keyAlgorithm.namedCurve) };
+        return (await crypto.subtle.importKey("pkcs8", privDer, ecAlg, true, ["sign"])) as CryptoKey;
+    }
 
     const importedKey = await crypto.subtle.importKey(
         "pkcs8",
@@ -90,6 +128,15 @@ export async function pemToPrivateKey(pem: string): Promise<CryptoKey> {
             "This private key is encrypted (PKCS#8 ENCRYPTED PRIVATE KEY). " +
                 "Encrypted private keys are not supported by the WebCrypto-based browser build; " +
                 "use the Node.js build's readPrivateKey()/readPrivateKeyAsync() with a passphrase instead.",
+        );
+    }
+    // same reasoning for the SEC1 form that `openssl ecparam -genkey` writes:
+    // importKey reads PKCS#8 only.
+    if (pem.includes(SEC1_PEM_HEADER)) {
+        throw new Error(
+            "This elliptic curve private key is in the SEC1 form (EC PRIVATE KEY), which WebCrypto cannot import; " +
+                "convert it to PKCS#8 first (openssl pkcs8 -topk8 -nocrypt), " +
+                "or use the Node.js build's readPrivateKey()/readPrivateKeyAsync().",
         );
     }
     // https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto/importKey

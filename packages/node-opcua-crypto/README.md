@@ -37,7 +37,8 @@ import { generatePrivateKey, privateKeyToPEM, CertificatePurpose, createSelfSign
 
 async function demonstratePrivateKeyAndSelfSignedCertificateCreation() {
 
-    // create the Private Key
+    // create the Private Key (RSA 2048 by default)
+    // for an elliptic curve key: generatePrivateKey({ type: "ec", namedCurve: "prime256v1" })
     const privateKey = await generatePrivateKey();
 
     // convert the private key to a PEM format
