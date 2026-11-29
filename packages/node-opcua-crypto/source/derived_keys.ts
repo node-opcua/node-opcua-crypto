@@ -215,6 +215,10 @@ export function verifyChunkSignature(chunk: Buffer, options: VerifyChunkSignatur
         // let's get the signatureLength by checking the size
         // of the certificate's public key
         const cert = exploreCertificateInfo(options.publicKey);
+        // only an RSA signature is as long as the key that made it
+        if (cert.keyType !== "rsa") {
+            throw new Error(`verifyChunkSignature: signatureLength is required with a "${cert.keyType}" certificate`);
+        }
         signatureLength = cert.publicKeyLength || 0; // 1024 bits = 128Bytes or 2048=256Bytes
     }
     const block_to_verify = chunk.subarray(0, chunk.length - signatureLength);
