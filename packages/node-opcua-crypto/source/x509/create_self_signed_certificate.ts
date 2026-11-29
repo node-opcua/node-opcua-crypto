@@ -24,9 +24,10 @@
 import { AsnConvert, AsnUtf8StringConverter } from "@peculiar/asn1-schema";
 import type { CertificatePurpose } from "../common.js";
 import { Subject } from "../subject.js";
-import { type CaSigner, resolveCaKeyPair } from "./ca_signer.js";
 import { ensurePemTrailingNewline, x509 } from "./_crypto.js";
 import { getAttributes } from "./_get_attributes.js";
+import { keyTypeOfAlgorithm } from "./_key_algorithm.js";
+import { type CaSigner, resolveCaKeyPair } from "./ca_signer.js";
 
 export interface CreateSelfSignCertificateOptions {
     /** The key that signs the certificate and whose public half it carries — a raw key, or an HSM/KMS-backed {@link CaSigner}. */
@@ -63,7 +64,7 @@ export async function createSelfSignedCertificate({
     // is routed through the signer (the key never exists in-process).
     const { crypto, keys, signingAlgorithm } = await resolveCaKeyPair(privateKey);
 
-    const { nsComment, basicConstraints, keyUsageExtension, usages } = getAttributes(purpose);
+    const { nsComment, basicConstraints, keyUsageExtension, usages } = getAttributes(purpose, keyTypeOfAlgorithm(signingAlgorithm));
 
     notBefore = notBefore || new Date();
     validity = validity || 0;
@@ -105,8 +106,9 @@ export async function createSelfSignedCertificate({
             notBefore,
             notAfter,
 
-            // for a raw key resolveCaKeyPair yields exactly the historical
-            // RSASSA-PKCS1-v1_5/SHA-256; for a CaSigner, the signer's declared algorithm
+            // for a raw RSA key resolveCaKeyPair yields exactly the historical
+            // RSASSA-PKCS1-v1_5/SHA-256, for a raw elliptic curve key ECDSA with
+            // the hash of the curve; for a CaSigner, the signer's declared algorithm
             signingAlgorithm,
 
             keys,

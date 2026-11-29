@@ -25,6 +25,7 @@ import type { CertificatePurpose } from "../common.js";
 import { Subject } from "../subject.js";
 import { ensurePemTrailingNewline, x509 } from "./_crypto.js";
 import { getAttributes } from "./_get_attributes.js";
+import { keyTypeOfAlgorithm } from "./_key_algorithm.js";
 import { type CaSigner, resolveCaKeyPair } from "./ca_signer.js";
 
 interface CreateCertificateSigningRequestOptions {
@@ -65,7 +66,7 @@ export async function createCertificateSigningRequest({
         alternativeNameExtensions.push({ type: "url", value: applicationUri });
     }
 
-    const { basicConstraints, usages } = getAttributes(purpose);
+    const { basicConstraints, usages } = getAttributes(purpose, keyTypeOfAlgorithm(signingAlgorithm));
 
     const s = new Subject(subject || "");
     const s1 = s.toStringInternal(", ");

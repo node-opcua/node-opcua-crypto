@@ -23,7 +23,8 @@
 
 import { generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
-import { generateKeyPair, privateKeyToPEM } from "../source/index.js";
+import { type EcPrivateKeyAlgorithm, generateKeyPair, privateKeyToPEM, type RsaModulusLength } from "../source/index.js";
+import { toWebCryptoCurveName } from "../source/x509/_key_algorithm.js";
 import { restrictPrivateKeyFilePermissions } from "./permissions.js";
 
 export interface GeneratePrivateKeyFileOptions {
@@ -31,9 +32,16 @@ export interface GeneratePrivateKeyFileOptions {
     passphrase?: string | Buffer;
 }
 
+/**
+ * generate a private key and write it, in PKCS#8 PEM, to a file that only
+ * its owner can read.
+ *
+ * A number asks for an RSA key of that length in bits;
+ * `{ type: "ec", namedCurve: "prime256v1" }` asks for an elliptic curve key.
+ */
 export async function generatePrivateKeyFile(
     privateKeyFilename: string,
-    modulusLength: 1024 | 2048 | 3072 | 4096,
+    keyAlgorithm: RsaModulusLength | EcPrivateKeyAlgorithm,
     options: GeneratePrivateKeyFileOptions = {},
 ) {
     const { passphrase } = options;
@@ -47,16 +55,29 @@ export async function generatePrivateKeyFile(
         // passphrase option elsewhere in this file/package), so a Buffer
         // passphrase is converted here.
         const passphraseString: string = Buffer.isBuffer(passphrase) ? passphrase.toString("utf-8") : passphrase;
-        const { privateKey } = generateKeyPairSync("rsa", {
-            modulusLength,
-            privateKeyEncoding: { type: "pkcs8", format: "pem", cipher: "aes-256-cbc", passphrase: passphraseString },
-            publicKeyEncoding: { type: "spki", format: "pem" },
-        });
+        const privateKeyEncoding = { type: "pkcs8", format: "pem", cipher: "aes-256-cbc", passphrase: passphraseString } as const;
+        const publicKeyEncoding = { type: "spki", format: "pem" } as const;
+        let privateKey: string;
+        if (typeof keyAlgorithm === "number") {
+            privateKey = generateKeyPairSync("rsa", {
+                modulusLength: keyAlgorithm,
+                privateKeyEncoding,
+                publicKeyEncoding,
+            }).privateKey;
+        } else {
+            // the same curves with a passphrase as without one
+            toWebCryptoCurveName(keyAlgorithm.namedCurve);
+            privateKey = generateKeyPairSync("ec", {
+                namedCurve: keyAlgorithm.namedCurve,
+                privateKeyEncoding,
+                publicKeyEncoding,
+            }).privateKey;
+        }
         await fs.promises.writeFile(privateKeyFilename, privateKey, { encoding: "utf-8", mode: 0o600 });
         await restrictPrivateKeyFilePermissions(privateKeyFilename);
         return;
     }
-    const keys = await generateKeyPair(modulusLength);
+    const keys = await generateKeyPair(keyAlgorithm);
     const privateKeyPem = await privateKeyToPEM(keys.privateKey);
     await fs.promises.writeFile(privateKeyFilename, privateKeyPem.privPem, { encoding: "utf-8", mode: 0o600 });
     await restrictPrivateKeyFilePermissions(privateKeyFilename);
