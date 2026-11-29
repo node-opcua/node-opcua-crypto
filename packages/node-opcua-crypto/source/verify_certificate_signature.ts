@@ -33,8 +33,8 @@ import { exploreCertificate, split_der } from "./crypto_explore_certificate.js";
 import { toPem } from "./crypto_utils.js";
 
 /**
- * ECDSA signature algorithms, which `readAlgorithmIdentifier` reports as bare
- * OIDs rather than names.
+ * ECDSA signature algorithms by OID, for an identifier that reaches this
+ * function without having been given its name.
  */
 const ECDSA_SIGNATURE_DIGESTS: Record<string, string> = {
     "1.2.840.10045.4.1": "sha1",

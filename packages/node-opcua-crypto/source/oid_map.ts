@@ -27,6 +27,11 @@ export const oid_map: { [key: string]: { d: string; c: string; w?: boolean } } =
     "1.2.840.10045.3.1.5": { d: "prime239v2", c: "ANSI X9.62 named elliptic curve" },
     "1.2.840.10045.3.1.6": { d: "prime239v3", c: "ANSI X9.62 named elliptic curve" },
     "1.2.840.10045.3.1.7": { d: "prime256v1", c: "ANSI X9.62 named elliptic curve" },
+    "1.2.840.10045.4.1": { d: "ecdsaWithSHA1", c: "ANSI X9.62 ECDSA algorithm with SHA1" },
+    "1.2.840.10045.4.3.1": { d: "ecdsaWithSHA224", c: "ANSI X9.62 ECDSA algorithm with SHA224" },
+    "1.2.840.10045.4.3.2": { d: "ecdsaWithSHA256", c: "ANSI X9.62 ECDSA algorithm with SHA256" },
+    "1.2.840.10045.4.3.3": { d: "ecdsaWithSHA384", c: "ANSI X9.62 ECDSA algorithm with SHA384" },
+    "1.2.840.10045.4.3.4": { d: "ecdsaWithSHA512", c: "ANSI X9.62 ECDSA algorithm with SHA512" },
 
     "1.2.840.113549.1.1": { d: "pkcs-1", c: "", w: false },
     "1.2.840.113549.1.1.1": { d: "rsaEncryption", c: "PKCS #1", w: false },
@@ -101,6 +106,16 @@ export const oid_map: { [key: string]: { d: string; c: string; w?: boolean } } =
     "1.3.36.3.3.2.8.1.1.12": { d: "brainpoolP384t1", c: "ECC Brainpool Standard Curves and Curve Generation" },
     "1.3.36.3.3.2.8.1.1.13": { d: "brainpoolP512r1", c: "ECC Brainpool Standard Curves and Curve Generation" },
     "1.3.36.3.3.2.8.1.1.14": { d: "brainpoolP512t1", c: "ECC Brainpool Standard Curves and Curve Generation" },
+
+    "1.3.101.110": { d: "X25519", c: "RFC 8410 key agreement algorithm" },
+    "1.3.101.111": { d: "X448", c: "RFC 8410 key agreement algorithm" },
+    "1.3.101.112": { d: "Ed25519", c: "RFC 8410 signature algorithm" },
+    "1.3.101.113": { d: "Ed448", c: "RFC 8410 signature algorithm" },
+
+    "1.3.132.0.10": { d: "secp256k1", c: "SECG (Certicom) named elliptic curve" },
+    "1.3.132.0.33": { d: "secp224r1", c: "SECG (Certicom) named elliptic curve" },
+    "1.3.132.0.34": { d: "secp384r1", c: "SECG (Certicom) named elliptic curve" },
+    "1.3.132.0.35": { d: "secp521r1", c: "SECG (Certicom) named elliptic curve" },
 
     "2.5.4.0": { d: "objectClass", c: "X.520 DN component", w: false },
     "2.5.4.1": { d: "aliasedEntryName", c: "X.520 DN component", w: false },

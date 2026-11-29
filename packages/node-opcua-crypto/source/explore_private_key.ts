@@ -41,6 +41,14 @@ function toNodeKeyObject(privateKey2: PrivateKey): NodeKeyObject {
     return typeof hidden === "string" ? createPrivateKeyFromNodeJSCrypto(hidden) : (hidden as unknown as NodeKeyObject);
 }
 
+/**
+ * The type of a private key, as Node names it: "rsa", "ec", "ed25519"...
+ * `undefined` when the platform cannot tell.
+ */
+export function getPrivateKeyType(privateKey: PrivateKey): string | undefined {
+    return toNodeKeyObject(privateKey).asymmetricKeyType;
+}
+
 export interface PrivateKeyInternals {
     /***/
     version: Buffer;

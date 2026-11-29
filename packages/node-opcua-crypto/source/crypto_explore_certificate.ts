@@ -82,7 +82,6 @@ import {
 import type { Certificate } from "./common.js";
 import { makeSHA1Thumbprint } from "./crypto_utils.js";
 import { type DirectoryName, readDirectoryName } from "./directory_name.js";
-import type { PublicKeyLength } from "./explore_certificate.js";
 
 // Converted from: https://www.cs.auckland.ac.nz/~pgut001/dumpasn1.cfg
 // which is made by Peter Gutmann and whose license states:
@@ -696,7 +695,8 @@ function _readSubjectPublicKeyInfo(buffer: Buffer, block: BlockInfo): SubjectPub
     // xx const value = _readListOfInteger(data);
     return {
         algorithm: algorithm.identifier,
-        keyLength: (values[0].length - 1) as PublicKeyLength,
+        keyType: "rsa",
+        keyLength: values[0].length - 1,
         subjectPublicKey: _readSubjectPublicKey(subjectPublicKey.data),
         //xx values: values,
         //xx values_length : values.map(function (a){ return a.length; })
@@ -714,18 +714,92 @@ function _readSubjectECCPublicKeyInfo(buffer: Buffer, block: BlockInfo): Subject
 
     // take out the data which is the entirity of our public key
     const data = subjectPublicKey.data;
+    // the first byte tells the form of the point: 4 for both coordinates,
+    // 2 or 3 for a compressed point, which carries one coordinate only
+    const coordinateLength = data.length - 1;
+    const isCompressed = data[0] === 2 || data[0] === 3;
     return {
         algorithm: algorithm.identifier,
-        keyLength: (data.length - 1) as PublicKeyLength,
+        keyType: "ec",
+        namedCurve: algorithm.identifier,
+        keyLength: isCompressed ? coordinateLength * 2 : coordinateLength,
         subjectPublicKey: {
             modulus: data,
         },
     };
 }
 
+/** The key types of RFC 8410, which carry no parameters: the algorithm is the whole description. */
+const RFC8410_KEY_TYPES: Record<string, PublicKeyType> = {
+    Ed25519: "ed25519",
+    Ed448: "ed448",
+    X25519: "x25519",
+    X448: "x448",
+};
+
+/**
+ * A public key that is neither RSA nor on a named elliptic curve: the
+ * algorithm is reported and the key bits are returned as they are, so that
+ * the rest of the certificate can still be explored.
+ */
+function _readSubjectOtherPublicKeyInfo(buffer: Buffer, block: BlockInfo, algorithm: string): SubjectPublicKeyInfo {
+    const inner_blocks = readStruct(buffer, block);
+    const data = readBitString(buffer, inner_blocks[1]).data;
+    return {
+        algorithm,
+        keyType: RFC8410_KEY_TYPES[algorithm] ?? "unknown",
+        keyLength: data.length,
+        subjectPublicKey: {
+            modulus: data,
+        },
+    };
+}
+
+/** Read a SubjectPublicKeyInfo, whatever the algorithm of the key. */
+function _readSubjectPublicKeyInfoOfAnyType(buffer: Buffer, block: BlockInfo): SubjectPublicKeyInfo {
+    const inner_blocks = readStruct(buffer, block);
+    const what_type = readAlgorithmIdentifier(buffer, inner_blocks[0]).identifier;
+    switch (what_type) {
+        case "rsaEncryption":
+            return _readSubjectPublicKeyInfo(buffer, block);
+        case "ecPublicKey":
+            return _readSubjectECCPublicKeyInfo(buffer, block);
+        default:
+            return _readSubjectOtherPublicKeyInfo(buffer, block, what_type);
+    }
+}
+
+/** The family a certificate's public key belongs to. */
+export type PublicKeyType = "rsa" | "ec" | "ed25519" | "ed448" | "x25519" | "x448" | "unknown";
+
 export interface SubjectPublicKeyInfo {
+    /**
+     * For an RSA key, "rsaEncryption". For an elliptic curve key, the name
+     * of the curve (see {@link namedCurve}). Otherwise the name of the
+     * algorithm, e.g. "Ed25519", or its OID when it has no known name.
+     */
     algorithm: string;
-    keyLength: PublicKeyLength;
+    /**
+     * The family of the key. `exploreCertificate` always sets it; it is
+     * optional only so that an object built by hand stays valid.
+     */
+    keyType?: PublicKeyType;
+    /** The curve of an elliptic curve key, e.g. "prime256v1" or "brainpoolP384r1". */
+    namedCurve?: string;
+    /**
+     * In bytes. RSA: the modulus. Elliptic curve: the two coordinates of the
+     * public point, so twice the size of the curve (64 for a 256-bit curve),
+     * also when the certificate stores the point compressed.
+     * Otherwise: the raw public key.
+     *
+     * The number alone does not tell the family of the key: 128 is an RSA
+     * 1024-bit key and also a brainpoolP512r1 key. Read {@link keyType}.
+     */
+    keyLength: number;
+    /**
+     * RSA: the modulus. Otherwise the public key bits as the certificate
+     * stores them (for an elliptic curve, the point with its form byte).
+     */
     subjectPublicKey: SubjectPublicKey;
 }
 
@@ -791,7 +865,7 @@ export function readTbsCertificate(buffer: Buffer, block: BlockInfo): TbsCertifi
         validity = _readValidity(buffer, blocks[3]);
         subject = _readName(buffer, blocks[4]);
         subjectFingerPrint = formatBuffer2DigitHexWithColum(makeSHA1Thumbprint(getBlock(buffer, blocks[4])));
-        subjectPublicKeyInfo = _readSubjectPublicKeyInfo(buffer, blocks[5]);
+        subjectPublicKeyInfo = _readSubjectPublicKeyInfoOfAnyType(buffer, blocks[5]);
 
         extensions = null;
     } else {
@@ -808,20 +882,7 @@ export function readTbsCertificate(buffer: Buffer, block: BlockInfo): TbsCertifi
         subject = _readName(buffer, blocks[5]);
         subjectFingerPrint = formatBuffer2DigitHexWithColum(makeSHA1Thumbprint(getBlock(buffer, blocks[5])));
 
-        const inner_block = readStruct(buffer, blocks[6]);
-        const what_type = readAlgorithmIdentifier(buffer, inner_block[0]).identifier;
-
-        switch (what_type) {
-            case "rsaEncryption": {
-                subjectPublicKeyInfo = _readSubjectPublicKeyInfo(buffer, blocks[6]);
-                break;
-            }
-            default: {
-                assert(what_type === "ecPublicKey");
-                subjectPublicKeyInfo = _readSubjectECCPublicKeyInfo(buffer, blocks[6]);
-                break;
-            }
-        }
+        subjectPublicKeyInfo = _readSubjectPublicKeyInfoOfAnyType(buffer, blocks[6]);
 
         const extensionBlock = findBlockAtIndex(blocks, 3);
         if (!extensionBlock) {

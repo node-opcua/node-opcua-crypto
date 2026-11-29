@@ -30,11 +30,13 @@ import {
     createSelfSignedCertificate,
     exploreAsn1,
     exploreCertificate,
+    exploreCertificateInfo,
     generatePrivateKeyFile,
     pemToPrivateKey,
     readCertificate,
     readCertificatePEM,
     split_der,
+    verifyChunkSignature,
 } from "node-opcua-crypto";
 import { describe, expect, it } from "vitest";
 
@@ -316,5 +318,117 @@ describe("explore ECC certificates", () => {
         expect(certificate_info.tbsCertificate.subjectPublicKeyInfo.algorithm).toEqual("brainpoolP384r1");
         expect(certificate_info.tbsCertificate.subject.organizationName).toEqual("Sterfive");
         expect(certificate_info.tbsCertificate.subjectPublicKeyInfo.keyLength).toEqual(96);
+    });
+
+    const fixture = (name: string) => path.join(__dirname, `../test-fixtures/ecc_certificates/${name}`);
+
+    it("should tell an RSA key from an elliptic curve key", () => {
+        const rsa = exploreCertificate(readCertificate(path.join(__dirname, "../test-fixtures/certs/server_cert_2048.pem")));
+        expect(rsa.tbsCertificate.subjectPublicKeyInfo.keyType).toEqual("rsa");
+        expect(rsa.tbsCertificate.subjectPublicKeyInfo.namedCurve).toBeUndefined();
+
+        const ec = exploreCertificate(readCertificate(fixture("prime256_certif.pem")));
+        expect(ec.tbsCertificate.subjectPublicKeyInfo.keyType).toEqual("ec");
+        expect(ec.tbsCertificate.subjectPublicKeyInfo.namedCurve).toEqual("prime256v1");
+    });
+
+    const curves = [
+        { curve: "prime256v1", keyLength: 64, signature: "ecdsaWithSHA256" },
+        { curve: "secp384r1", keyLength: 96, signature: "ecdsaWithSHA384" },
+        { curve: "secp521r1", keyLength: 132, signature: "ecdsaWithSHA512" },
+        { curve: "brainpoolP256r1", keyLength: 64, signature: "ecdsaWithSHA256" },
+        { curve: "brainpoolP384r1", keyLength: 96, signature: "ecdsaWithSHA384" },
+        { curve: "brainpoolP512r1", keyLength: 128, signature: "ecdsaWithSHA512" },
+    ];
+    for (const { curve, keyLength, signature } of curves) {
+        it(`should name the curve and the signature algorithm of a ${curve} certificate`, () => {
+            const info = exploreCertificate(readCertificate(fixture(`${curve}_cert.pem`)));
+            const spki = info.tbsCertificate.subjectPublicKeyInfo;
+            expect(spki.keyType).toEqual("ec");
+            expect(spki.namedCurve).toEqual(curve);
+            expect(spki.algorithm).toEqual(curve);
+            expect(spki.keyLength).toEqual(keyLength);
+            expect(info.signatureAlgorithm.identifier).toEqual(signature);
+        });
+
+        it(`exploreCertificateInfo should accept a ${curve} certificate`, () => {
+            const info = exploreCertificateInfo(readCertificate(fixture(`${curve}_cert.pem`)));
+            expect(info.keyType).toEqual("ec");
+            expect(info.namedCurve).toEqual(curve);
+            expect(info.publicKeyLength).toEqual(keyLength);
+            expect(info.notAfter.getTime()).toBeGreaterThan(info.notBefore.getTime());
+            expect(info.subject.commonName).toEqual(`ecc-test-${curve}`);
+        });
+    }
+
+    const edwards = [
+        { name: "ed25519", algorithm: "Ed25519", keyLength: 32 },
+        { name: "ed448", algorithm: "Ed448", keyLength: 57 },
+    ];
+    for (const { name, algorithm, keyLength } of edwards) {
+        it(`should explore an ${algorithm} certificate without throwing`, () => {
+            const certificate = readCertificate(fixture(`${name}_cert.pem`));
+            const info = exploreCertificate(certificate);
+            const spki = info.tbsCertificate.subjectPublicKeyInfo;
+            expect(spki.keyType).toEqual(name);
+            expect(spki.algorithm).toEqual(algorithm);
+            expect(spki.namedCurve).toBeUndefined();
+            expect(spki.keyLength).toEqual(keyLength);
+            expect(spki.subjectPublicKey.modulus.length).toEqual(keyLength);
+            expect(info.tbsCertificate.subject.commonName).toEqual(`ecc-test-${name}`);
+            expect(info.signatureAlgorithm.identifier).toEqual(algorithm);
+
+            expect(exploreCertificateInfo(certificate).keyType).toEqual(name);
+        });
+    }
+
+    it("exploreCertificateInfo should report an RSA certificate as before", () => {
+        const certificate = readCertificate(path.join(__dirname, "../test-fixtures/certs/server_cert_2048.pem"));
+        expect(exploreCertificateInfo(certificate).publicKeyLength).toEqual(256);
+        expect(exploreCertificateInfo(certificate).keyType).toEqual("rsa");
+    });
+
+    it("exploreCertificateInfo should refuse a curve that is too small, which exploreCertificate still describes", () => {
+        const certificate = readCertificate(fixture("prime192v1_cert.pem"));
+        const spki = exploreCertificate(certificate).tbsCertificate.subjectPublicKeyInfo;
+        expect(spki.keyType).toEqual("ec");
+        expect(spki.namedCurve).toEqual("prime192v1");
+        expect(spki.keyLength).toEqual(48);
+        expect(() => exploreCertificateInfo(certificate)).toThrow(/Unsupported elliptic curve: prime192v1/);
+    });
+
+    it("exploreCertificateInfo should refuse a key that cannot sign, which exploreCertificate still describes", () => {
+        const certificate = readCertificate(fixture("x25519_cert.pem"));
+        const spki = exploreCertificate(certificate).tbsCertificate.subjectPublicKeyInfo;
+        expect(spki.keyType).toEqual("x25519");
+        expect(spki.algorithm).toEqual("X25519");
+        expect(spki.keyLength).toEqual(32);
+        expect(() => exploreCertificateInfo(certificate)).toThrow(/Unsupported public key algorithm: X25519/);
+    });
+
+    it("should read the elliptic curve key of an X509 version 1 certificate", () => {
+        const certificate = readCertificate(fixture("prime256v1_v1_cert.pem"));
+        const info = exploreCertificate(certificate);
+        expect(info.tbsCertificate.version).toEqual(1);
+        expect(info.tbsCertificate.extensions).toBeNull();
+        expect(info.tbsCertificate.subjectPublicKeyInfo.keyType).toEqual("ec");
+        expect(info.tbsCertificate.subjectPublicKeyInfo.namedCurve).toEqual("prime256v1");
+        expect(info.tbsCertificate.subjectPublicKeyInfo.keyLength).toEqual(64);
+        expect(exploreCertificateInfo(certificate).publicKeyLength).toEqual(64);
+    });
+
+    it("should report the size of the curve when the public point is compressed", () => {
+        const certificate = readCertificate(fixture("prime256v1_compressed_cert.pem"));
+        const spki = exploreCertificate(certificate).tbsCertificate.subjectPublicKeyInfo;
+        expect(spki.subjectPublicKey.modulus.length).toEqual(33);
+        expect(spki.namedCurve).toEqual("prime256v1");
+        expect(spki.keyLength).toEqual(64);
+        expect(exploreCertificateInfo(certificate).publicKeyLength).toEqual(64);
+    });
+
+    it("verifyChunkSignature should not guess the signature length of a certificate that is not RSA", () => {
+        const publicKey = fs.readFileSync(fixture("prime256v1_cert.pem"), "ascii");
+        const chunk = Buffer.alloc(200);
+        expect(() => verifyChunkSignature(chunk, { algorithm: "RSA-SHA256", publicKey })).toThrow(/signatureLength/);
     });
 });
