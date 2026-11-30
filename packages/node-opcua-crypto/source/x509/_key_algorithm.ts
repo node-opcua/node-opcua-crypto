@@ -107,7 +107,7 @@ export function isSupportedCurve(namedCurve: string): boolean {
  * The ECDSA algorithm of a key on `namedCurve` (an OpenSSL curve name,
  * `prime256v1` or `brainpoolP384r1`), with the hash of the curve.
  */
-export function ecdsaAlgorithmOfCurve(namedCurve: string): CaSignAlgorithm {
+export function ecdsaAlgorithmOfCurve(namedCurve: string): Extract<CaSignAlgorithm, { name: "ECDSA" }> {
     const curve = signerCurveNames.get(namedCurve);
     const hash = curve && hashOfCurve.get(curve);
     if (!curve || !hash) {
