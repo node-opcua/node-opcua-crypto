@@ -107,6 +107,18 @@ const ECDSA_COORDINATE_BYTES: Record<EcdsaCurveName, number> = {
     brainpoolP512r1: 64,
 };
 
+/**
+ * The length in bytes of an ECDSA signature in its `r || s` form (IEEE
+ * P1363) for a key on `namedCurve`: twice the size of a coordinate.
+ */
+export function ecdsaSignatureLength(namedCurve: EcdsaCurveName): number {
+    const size = ECDSA_COORDINATE_BYTES[namedCurve];
+    if (size === undefined) {
+        throw new Error(`unsupported curve ${namedCurve}`);
+    }
+    return size * 2;
+}
+
 /** The curves `SubtleCrypto.importKey` accepts. */
 const WEBCRYPTO_CURVES: ReadonlySet<string> = new Set(["P-256", "P-384", "P-521"]);
 
@@ -409,10 +421,24 @@ export async function webCryptoFromSigner(
     return { crypto, privateKeyHandle, publicKey, x509PublicKey };
 }
 
-/** True when `value` implements {@link CaSigner} rather than being a raw `CryptoKey`. */
+/**
+ * True when `value` implements {@link CaSigner} rather than being a raw
+ * `CryptoKey`: it can sign, it can give its public key, and it declares
+ * the algorithm it signs with.
+ *
+ * The algorithm is part of the test. A key operations object
+ * (`IKeyOperations`, `IEcKeyOperations`) also has `sign` and
+ * `getPublicKey`, and it is not a signer: it declares no algorithm, and
+ * `caSignerFromKeyOperations` and its siblings make a signer from it.
+ */
 export function isCaSigner(value: CryptoKey | CaSigner): value is CaSigner {
     // a CryptoKey never carries methods — only `type`/`extractable`/`algorithm`/`usages`.
-    return typeof (value as CaSigner).sign === "function" && typeof (value as CaSigner).getPublicKey === "function";
+    const candidate = value as CaSigner;
+    return (
+        typeof candidate?.sign === "function" &&
+        typeof candidate.getPublicKey === "function" &&
+        typeof candidate.algorithm?.name === "string"
+    );
 }
 
 /** The `crypto`/`signingKey` pair a `@peculiar/x509` generator needs, resolved from either a raw key or a {@link CaSigner}. */
