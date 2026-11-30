@@ -36,6 +36,14 @@ export function getCrypto(): PeculiarWebCrypto | typeof nativeCrypto {
 export * as x509 from "@peculiar/x509";
 
 /**
+ * True when `node:crypto` is the real one, backed by OpenSSL, and not the
+ * replacement that the browser build uses.
+ */
+export function hasOpenSSL(): boolean {
+    return typeof nativeCrypto.KeyObject === "function";
+}
+
+/**
  * Throws when `spki` does not hold a public key that OpenSSL can use: bytes
  * that are not a key, or a point that is not on its curve.
  *
@@ -44,7 +52,7 @@ export * as x509 from "@peculiar/x509";
  * are taken as they are.
  */
 export function assertUsablePublicKey(spki: ArrayBuffer | Uint8Array, what: string): void {
-    if (typeof nativeCrypto.KeyObject !== "function") {
+    if (!hasOpenSSL()) {
         return;
     }
     try {

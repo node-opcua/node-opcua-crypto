@@ -755,8 +755,13 @@ function _readSubjectOtherPublicKeyInfo(buffer: Buffer, block: BlockInfo, algori
     };
 }
 
-/** Read a SubjectPublicKeyInfo, whatever the algorithm of the key. */
-function _readSubjectPublicKeyInfoOfAnyType(buffer: Buffer, block: BlockInfo): SubjectPublicKeyInfo {
+/**
+ * Read a SubjectPublicKeyInfo, whatever the algorithm of the key: its type,
+ * its curve when it has one, and its length. `block` is the block of the
+ * SubjectPublicKeyInfo SEQUENCE in `buffer`, as a certificate and a
+ * certificate signing request both carry one.
+ */
+export function readSubjectPublicKeyInfo(buffer: Buffer, block: BlockInfo): SubjectPublicKeyInfo {
     const inner_blocks = readStruct(buffer, block);
     const what_type = readAlgorithmIdentifier(buffer, inner_blocks[0]).identifier;
     switch (what_type) {
@@ -865,7 +870,7 @@ export function readTbsCertificate(buffer: Buffer, block: BlockInfo): TbsCertifi
         validity = _readValidity(buffer, blocks[3]);
         subject = _readName(buffer, blocks[4]);
         subjectFingerPrint = formatBuffer2DigitHexWithColum(makeSHA1Thumbprint(getBlock(buffer, blocks[4])));
-        subjectPublicKeyInfo = _readSubjectPublicKeyInfoOfAnyType(buffer, blocks[5]);
+        subjectPublicKeyInfo = readSubjectPublicKeyInfo(buffer, blocks[5]);
 
         extensions = null;
     } else {
@@ -882,7 +887,7 @@ export function readTbsCertificate(buffer: Buffer, block: BlockInfo): TbsCertifi
         subject = _readName(buffer, blocks[5]);
         subjectFingerPrint = formatBuffer2DigitHexWithColum(makeSHA1Thumbprint(getBlock(buffer, blocks[5])));
 
-        subjectPublicKeyInfo = _readSubjectPublicKeyInfoOfAnyType(buffer, blocks[6]);
+        subjectPublicKeyInfo = readSubjectPublicKeyInfo(buffer, blocks[6]);
 
         const extensionBlock = findBlockAtIndex(blocks, 3);
         if (!extensionBlock) {

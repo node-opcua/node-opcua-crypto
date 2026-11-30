@@ -90,6 +90,14 @@ const signerCurveNames = new Map<string, EcdsaCurveName>([
     ["brainpoolP512r1", "brainpoolP512r1"],
 ]);
 
+/**
+ * True when `name` is one of the six curves under the name a signer and the
+ * x509 library use for it (`P-256`, `brainpoolP384r1`).
+ */
+export function isEcdsaCurveName(name: unknown): boolean {
+    return typeof name === "string" && hashOfCurve.has(name);
+}
+
 /** True for a curve a certificate key can be on: the three NIST and the three brainpool curves. */
 export function isSupportedCurve(namedCurve: string): boolean {
     return signerCurveNames.has(namedCurve);
