@@ -28,7 +28,13 @@ import {
     toWebCryptoCurveName,
 } from "./_key_algorithm.js";
 
-export type { EcNamedCurve, EcPrivateKeyAlgorithm, RsaModulusLength } from "./_key_algorithm.js";
+export type {
+    AnyCurvePrivateKeyAlgorithm,
+    BrainpoolNamedCurve,
+    EcNamedCurve,
+    EcPrivateKeyAlgorithm,
+    RsaModulusLength,
+} from "./_key_algorithm.js";
 
 const ENCRYPTED_PEM_HEADER = "-----BEGIN ENCRYPTED PRIVATE KEY-----";
 const SEC1_PEM_HEADER = "-----BEGIN EC PRIVATE KEY-----";

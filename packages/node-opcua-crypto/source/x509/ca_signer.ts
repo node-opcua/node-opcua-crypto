@@ -21,7 +21,7 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // ---------------------------------------------------------------------------------------------------------------------
 import { buildPublicKey } from "./_build_public_key.js";
-import { getCrypto } from "./_crypto.js";
+import { assertUsablePublicKey, getCrypto, x509 } from "./_crypto.js";
 import { signingAlgorithmOfKey } from "./_key_algorithm.js";
 
 /**
@@ -41,12 +41,20 @@ export type CaSignAlgorithm =
            * *import* the signer's public key, and `importKey` cannot infer a
            * curve it was not given. Declaring it wrong is safe: the SPKI
            * bytes returned by {@link CaSigner.getPublicKey} state the real
-           * curve, so the import fails rather than producing a key that
-           * signs into the void.
+           * curve, and a signer whose key is on another curve is refused
+           * rather than producing a key that signs into the void.
            */
-          namedCurve: "P-256" | "P-384" | "P-521";
+          namedCurve: EcdsaCurveName;
           hash: { name: "SHA-256" | "SHA-384" | "SHA-512" };
       };
+
+/**
+ * The curves an ECDSA {@link CaSigner} can declare: the NIST curves under
+ * their WebCrypto names, and the brainpool curves of the OPC UA ECC security
+ * policies. WebCrypto knows the NIST curves only, so a brainpool signer is
+ * always backed by something else (`node:crypto`, an HSM).
+ */
+export type EcdsaCurveName = "P-256" | "P-384" | "P-521" | "brainpoolP256r1" | "brainpoolP384r1" | "brainpoolP512r1";
 
 /**
  * Abstraction over "something that can produce a certificate/CRL signature",
@@ -89,12 +97,34 @@ export interface CaSigner {
 }
 
 /** Bytes per coordinate for each curve a {@link CaSignAlgorithm} can name. */
-const ECDSA_COORDINATE_BYTES: Record<"P-256" | "P-384" | "P-521", number> = {
+const ECDSA_COORDINATE_BYTES: Record<EcdsaCurveName, number> = {
     "P-256": 32,
     "P-384": 48,
     // 521 bits is not a byte multiple, so each coordinate occupies 66 bytes
     "P-521": 66,
+    brainpoolP256r1: 32,
+    brainpoolP384r1: 48,
+    brainpoolP512r1: 64,
 };
+
+/** The curves `SubtleCrypto.importKey` accepts. */
+const WEBCRYPTO_CURVES: ReadonlySet<string> = new Set(["P-256", "P-384", "P-521"]);
+
+/**
+ * `@peculiar/x509` turns the `r || s` signature of a signer into the DER
+ * form a certificate carries, and cuts it in two by the size of the curve.
+ * It knows the names of the brainpool curves and not their sizes: without
+ * this, it cuts a brainpoolP384r1 or brainpoolP512r1 signature at 32 bytes
+ * and produces a certificate whose signature does not verify.
+ */
+function registerCurveSizes(): void {
+    // set, and not "set when missing": a size is a fact about the curve,
+    // and a wrong one already there would corrupt every signature in silence
+    const sizes = x509.AsnEcSignatureFormatter.namedCurveSize;
+    for (const [namedCurve, size] of Object.entries(ECDSA_COORDINATE_BYTES)) {
+        sizes.set(namedCurve, size);
+    }
+}
 
 /** Views any `BufferSource` as bytes, without copying where possible. */
 function asBytes(source: BufferSource): Uint8Array {
@@ -188,7 +218,7 @@ function toFixedWidth(value: Uint8Array, size: number, label: string): Uint8Arra
  * @param namedCurve   the curve the signing key lives on, which fixes the
  *                     width each coordinate is padded to
  */
-export function ecdsaSignatureDerToP1363(derSignature: BufferSource, namedCurve: "P-256" | "P-384" | "P-521"): ArrayBuffer {
+export function ecdsaSignatureDerToP1363(derSignature: BufferSource, namedCurve: EcdsaCurveName): ArrayBuffer {
     const size = ECDSA_COORDINATE_BYTES[namedCurve];
     if (size === undefined) {
         throw new Error(`unsupported curve ${namedCurve}`);
@@ -269,8 +299,34 @@ export interface WebCryptoFromSigner {
      * anything other than the paired {@link crypto} object.
      */
     privateKeyHandle: CryptoKey;
-    /** The signer's public key, imported as a real, usable `CryptoKey`. */
+    /**
+     * The signer's public key, to pass as `keys.publicKey` to a generator
+     * together with the paired {@link crypto} object.
+     *
+     * For an RSA key or a key on a NIST curve it is a real `CryptoKey`,
+     * imported from the signer's SPKI bytes. WebCrypto cannot import a key
+     * on a brainpool curve: it is then an opaque handle, which the paired
+     * {@link crypto} object knows how to export and nothing else can use.
+     * Code that needs the key itself reads {@link x509PublicKey}.
+     */
     publicKey: CryptoKey;
+    /** The signer's public key as `@peculiar/x509` reads it from the SPKI bytes, for every key type. */
+    x509PublicKey: x509.PublicKey;
+}
+
+/**
+ * Refuses a signer that declares one curve while its public key is on
+ * another: every signature it produced would be cut at the wrong size.
+ */
+function assertDeclaredCurveIsTheKeyCurve(algorithm: CaSignAlgorithm, publicKey: x509.PublicKey): void {
+    if (algorithm.name !== "ECDSA") {
+        return;
+    }
+    const keyAlgorithm = publicKey.algorithm as { name: string; namedCurve?: string };
+    if (keyAlgorithm.name !== "ECDSA" || keyAlgorithm.namedCurve !== algorithm.namedCurve) {
+        const actual = keyAlgorithm.namedCurve ?? keyAlgorithm.name;
+        throw new Error(`the signer declares an ECDSA key on ${algorithm.namedCurve}, but its public key is on ${actual}`);
+    }
 }
 
 /**
@@ -285,8 +341,24 @@ export async function webCryptoFromSigner(
     signer: CaSigner,
     baseCrypto: Pick<Crypto, "subtle" | "getRandomValues"> = getCrypto() as unknown as Crypto,
 ): Promise<WebCryptoFromSigner> {
+    registerCurveSizes();
+
     const publicKeyDer = await signer.getPublicKey();
-    const publicKey = await baseCrypto.subtle.importKey("spki", publicKeyDer, signer.algorithm, true, ["verify"]);
+    const x509PublicKey = new x509.PublicKey(publicKeyDer);
+    assertDeclaredCurveIsTheKeyCurve(signer.algorithm, x509PublicKey);
+
+    // WebCrypto imports an RSA key and a key on a NIST curve; for any other
+    // curve the generators get a handle, and the SPKI bytes when they ask
+    // to export it - which is all they ever do with a public key.
+    const importable = signer.algorithm.name !== "ECDSA" || WEBCRYPTO_CURVES.has(signer.algorithm.namedCurve);
+    if (!importable) {
+        // importKey refuses bytes that are not a key of the declared kind;
+        // a key that is not imported gets the same check from OpenSSL
+        assertUsablePublicKey(publicKeyDer, "the public key of the signer is not a usable key");
+    }
+    const publicKey = importable
+        ? await baseCrypto.subtle.importKey("spki", publicKeyDer, signer.algorithm, true, ["verify"])
+        : ({ type: "public", extractable: true, algorithm: signer.algorithm, usages: ["verify"] } as CryptoKey);
 
     // Never dereferenced for key material — subtle.sign below recognizes it
     // by identity and routes to signer.sign() instead of using it as a key.
@@ -308,6 +380,17 @@ export async function webCryptoFromSigner(
                     return signer.sign(bytes);
                 };
             }
+            if (prop === "exportKey" && !importable) {
+                return async (format: KeyFormat, key: CryptoKey) => {
+                    if (key !== publicKey) {
+                        return target.exportKey(format as "spki", key);
+                    }
+                    if (format !== "spki") {
+                        throw new Error(`the public key of this signer can be exported as spki only, not as ${format}`);
+                    }
+                    return new Uint8Array(publicKeyDer).slice().buffer;
+                };
+            }
             const value = Reflect.get(target, prop, receiver);
             return typeof value === "function" ? value.bind(target) : value;
         },
@@ -323,7 +406,7 @@ export async function webCryptoFromSigner(
         },
     });
 
-    return { crypto, privateKeyHandle, publicKey };
+    return { crypto, privateKeyHandle, publicKey, x509PublicKey };
 }
 
 /** True when `value` implements {@link CaSigner} rather than being a raw `CryptoKey`. */

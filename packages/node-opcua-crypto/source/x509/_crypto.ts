@@ -36,6 +36,25 @@ export function getCrypto(): PeculiarWebCrypto | typeof nativeCrypto {
 export * as x509 from "@peculiar/x509";
 
 /**
+ * Throws when `spki` does not hold a public key that OpenSSL can use: bytes
+ * that are not a key, or a point that is not on its curve.
+ *
+ * This is the check `SubtleCrypto.importKey` makes for a key it imports,
+ * for the keys it cannot import. A browser has no OpenSSL: there the bytes
+ * are taken as they are.
+ */
+export function assertUsablePublicKey(spki: ArrayBuffer | Uint8Array, what: string): void {
+    if (typeof nativeCrypto.KeyObject !== "function") {
+        return;
+    }
+    try {
+        nativeCrypto.createPublicKey({ key: Buffer.from(spki as Uint8Array), format: "der", type: "spki" });
+    } catch (err) {
+        throw new Error(`${what}: ${(err as Error).message}`);
+    }
+}
+
+/**
  * `@peculiar/x509`'s `toString("pem")` (and `PemConverter.encode`) never
  * terminate their output with a trailing newline, unlike openssl CLI's PEM
  * output, which always does. Code that concatenates PEM blocks by simple

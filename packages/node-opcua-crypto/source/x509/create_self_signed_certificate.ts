@@ -120,8 +120,10 @@ export async function createSelfSignedCertificate({
                 // see RFC 5280 4.2.1.12 - an empty critical EKU is invalid
                 ...(keyUsageExtension.length > 0 ? [new x509.ExtendedKeyUsageExtension(keyUsageExtension, true)] : []),
                 new x509.KeyUsagesExtension(usages, true),
-                await x509.SubjectKeyIdentifierExtension.create(keys.publicKey),
-                await x509.AuthorityKeyIdentifierExtension.create(keys.publicKey),
+                // with the crypto of the key: a signer's public key can be a
+                // handle that only its own crypto object knows how to export
+                await x509.SubjectKeyIdentifierExtension.create(keys.publicKey, false, crypto as Crypto),
+                await x509.AuthorityKeyIdentifierExtension.create(keys.publicKey, false, crypto as Crypto),
                 new x509.SubjectAlternativeNameExtension(alternativeNameExtensions),
             ],
         },
