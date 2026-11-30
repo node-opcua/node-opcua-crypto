@@ -22,7 +22,7 @@
 // ---------------------------------------------------------------------------------------------------------------------
 
 import { readObjectIdentifier, readStruct, readTag, TagType } from "../asn1.js";
-import type { CaSignAlgorithm } from "./ca_signer.js";
+import type { CaSignAlgorithm, EcdsaCurveName } from "./ca_signer.js";
 
 /**
  * The elliptic curves a key can be generated on, under the names that
@@ -30,10 +30,29 @@ import type { CaSignAlgorithm } from "./ca_signer.js";
  */
 export type EcNamedCurve = "prime256v1" | "secp384r1" | "secp521r1";
 
+/**
+ * The brainpool curves of the OPC UA ECC security policies. WebCrypto does
+ * not know them, so a key on one of them is made and used through
+ * `node:crypto`: see `generatePrivateKeyFile` and `caSignerFromPrivateKey`
+ * of the Node.js build.
+ */
+export type BrainpoolNamedCurve = "brainpoolP256r1" | "brainpoolP384r1" | "brainpoolP512r1";
+
 /** Asks for an elliptic curve key where a number asks for an RSA key of that size. */
 export interface EcPrivateKeyAlgorithm {
     type: "ec";
     namedCurve: EcNamedCurve;
+}
+
+/**
+ * Asks for an elliptic curve key on any curve a certificate key can be on:
+ * a NIST curve or a brainpool one. `generatePrivateKeyFile` of the Node.js
+ * build takes it; `generateKeyPair`, which works through WebCrypto, takes
+ * the narrower {@link EcPrivateKeyAlgorithm}.
+ */
+export interface AnyCurvePrivateKeyAlgorithm {
+    type: "ec";
+    namedCurve: EcNamedCurve | BrainpoolNamedCurve;
 }
 
 export type RsaModulusLength = 1024 | 2048 | 3072 | 4096;
@@ -55,7 +74,39 @@ const hashOfCurve = new Map<string, "SHA-256" | "SHA-384" | "SHA-512">([
     ["P-256", "SHA-256"],
     ["P-384", "SHA-384"],
     ["P-521", "SHA-512"],
+    ["brainpoolP256r1", "SHA-256"],
+    ["brainpoolP384r1", "SHA-384"],
+    ["brainpoolP512r1", "SHA-512"],
 ]);
+
+// the name a signer declares for a curve, from the OpenSSL one: the NIST
+// curves take their WebCrypto name, the brainpool curves have one name only
+const signerCurveNames = new Map<string, EcdsaCurveName>([
+    ["prime256v1", "P-256"],
+    ["secp384r1", "P-384"],
+    ["secp521r1", "P-521"],
+    ["brainpoolP256r1", "brainpoolP256r1"],
+    ["brainpoolP384r1", "brainpoolP384r1"],
+    ["brainpoolP512r1", "brainpoolP512r1"],
+]);
+
+/** True for a curve a certificate key can be on: the three NIST and the three brainpool curves. */
+export function isSupportedCurve(namedCurve: string): boolean {
+    return signerCurveNames.has(namedCurve);
+}
+
+/**
+ * The ECDSA algorithm of a key on `namedCurve` (an OpenSSL curve name,
+ * `prime256v1` or `brainpoolP384r1`), with the hash of the curve.
+ */
+export function ecdsaAlgorithmOfCurve(namedCurve: string): CaSignAlgorithm {
+    const curve = signerCurveNames.get(namedCurve);
+    const hash = curve && hashOfCurve.get(curve);
+    if (!curve || !hash) {
+        throw new Error(`Unsupported elliptic curve: ${namedCurve}`);
+    }
+    return { name: "ECDSA", namedCurve: curve, hash: { name: hash } };
+}
 
 /** The WebCrypto name of a curve (`P-256`), from the OpenSSL one (`prime256v1`). */
 export function toWebCryptoCurveName(namedCurve: string): WebCryptoCurveName {
