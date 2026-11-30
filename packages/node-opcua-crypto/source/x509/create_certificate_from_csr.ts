@@ -20,11 +20,13 @@
 // COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // ---------------------------------------------------------------------------------------------------------------------
+import { createVerify } from "node:crypto";
 import type { PublicKeyType } from "@peculiar/x509";
 import { CertificatePurpose } from "../common.js";
-import { ensurePemTrailingNewline, getCrypto, x509 } from "./_crypto.js";
+import { toPem } from "../crypto_utils.js";
+import { ensurePemTrailingNewline, getCrypto, hasOpenSSL, x509 } from "./_crypto.js";
 import { getAttributes } from "./_get_attributes.js";
-import { type CertificateKeyType, keyTypeOfAlgorithm } from "./_key_algorithm.js";
+import { type CertificateKeyType, isEcdsaCurveName, keyTypeOfAlgorithm } from "./_key_algorithm.js";
 import {
     buildAuthorityKeyIdentifierFromIssuer,
     buildRevocationExtensions,
@@ -103,6 +105,72 @@ function getIssuedAttributes(purpose: CertificatePurpose, keyType: CertificateKe
     };
 }
 
+const OPENSSL_DIGESTS: Record<string, string> = {
+    "SHA-1": "sha1",
+    "SHA-256": "sha256",
+    "SHA-384": "sha384",
+    "SHA-512": "sha512",
+};
+
+/**
+ * Verifies the signature a request carries over itself, with OpenSSL.
+ *
+ * WebCrypto, which `Pkcs10CertificateRequest.verify` uses, knows the NIST
+ * curves only: it cannot tell whether a request with a key on a brainpool
+ * curve is genuine. OpenSSL can, for every curve it has.
+ *
+ * The three things verified are the ones the x509 library read from the
+ * request: its to-be-signed bytes, its signature, and its public key - the
+ * very key that the certificate will carry. So the key that is proven is
+ * the key that is certified.
+ *
+ * It judges two kinds of request and no other: an RSA key with an
+ * RSASSA-PKCS1-v1_5 signature, and a key on one of the six named curves
+ * with an ECDSA signature. OpenSSL would verify more than that - a key with
+ * explicit curve parameters, a DSA key - and a certificate authority must
+ * not start to issue for a kind of key because its verifier can read it.
+ *
+ * Returns undefined when this function does not judge: in a browser, or for
+ * any other key or signature. The caller then asks WebCrypto, as before.
+ * Each request has one judge, never two.
+ */
+function verifyRequestSignatureWithOpenSSL(csr: x509.Pkcs10CertificateRequest): boolean | undefined {
+    if (!hasOpenSSL()) {
+        return undefined;
+    }
+    const algorithm = csr.signatureAlgorithm as { name: string; hash?: { name: string } };
+    const digest = algorithm.hash && OPENSSL_DIGESTS[algorithm.hash.name];
+    if (!digest) {
+        return undefined;
+    }
+    // the key as the x509 library read it, and the signature of the same family
+    const keyAlgorithm = csr.publicKey.algorithm as { name: string; namedCurve?: string };
+    const isRsaRequest = algorithm.name === "RSASSA-PKCS1-v1_5" && keyAlgorithm.name === "RSASSA-PKCS1-v1_5";
+    const isEcdsaRequest = algorithm.name === "ECDSA" && keyAlgorithm.name === "ECDSA" && isEcdsaCurveName(keyAlgorithm.namedCurve);
+    if (!isRsaRequest && !isEcdsaRequest) {
+        return undefined;
+    }
+    // `tbs` holds the raw bytes of the request as they were received. The
+    // type declarations of the x509 library do not show it: when it is
+    // absent, this function does not judge, and a test counts the WebCrypto
+    // calls so that such a silent change of judge cannot go unseen.
+    const toBeSigned = (csr as unknown as { tbs?: ArrayBuffer }).tbs;
+    if (!toBeSigned || typeof toBeSigned.byteLength !== "number") {
+        return undefined;
+    }
+    try {
+        const verify = createVerify(digest);
+        verify.update(new Uint8Array(toBeSigned));
+        verify.end();
+        const publicKeyPem = toPem(Buffer.from(csr.publicKey.rawData), "PUBLIC KEY");
+        // an ECDSA signature is in its DER form in a request, which is what verify() expects
+        return verify.verify(publicKeyPem, new Uint8Array(csr.signature));
+    } catch {
+        // a key or a signature that OpenSSL cannot read proves nothing
+        return false;
+    }
+}
+
 /**
  * Signs a certificate signing request with a CA key, producing an
  * end-entity or subordinate-CA certificate — the primitive a native
@@ -118,7 +186,7 @@ export async function createCertificateFromCsr(
     const crypto = getCrypto() as unknown as Crypto;
 
     const csr = new x509.Pkcs10CertificateRequest(options.csr);
-    const csrIsValid = await csr.verify(crypto);
+    const csrIsValid = verifyRequestSignatureWithOpenSSL(csr) ?? (await csr.verify(crypto));
     if (!csrIsValid) {
         throw new Error("createCertificateFromCsr: the CSR signature does not verify — refusing to sign an unproven key");
     }

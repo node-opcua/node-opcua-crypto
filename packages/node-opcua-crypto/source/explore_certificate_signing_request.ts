@@ -21,9 +21,26 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // ---------------------------------------------------------------------------------------------------------------------
 
-import { type BlockInfo, findBlockAtIndex, getBlock, readObjectIdentifier, readStruct, readTag } from "./asn1.js";
+import {
+    type AlgorithmIdentifier,
+    type BlockInfo,
+    findBlockAtIndex,
+    getBlock,
+    readAlgorithmIdentifier,
+    readObjectIdentifier,
+    readStruct,
+    readTag,
+    TagType,
+} from "./asn1.js";
 
-import { type BasicConstraints, readExtension, type X509KeyUsage } from "./crypto_explore_certificate.js";
+import {
+    type BasicConstraints,
+    readExtension,
+    readSubjectPublicKeyInfo,
+    type SubjectPublicKeyInfo,
+    type X509KeyUsage,
+} from "./crypto_explore_certificate.js";
+import { type DirectoryName, readDirectoryName } from "./directory_name.js";
 
 export interface SubjectAltName {
     uniformResourceIdentifier: string[];
@@ -37,7 +54,22 @@ export interface ExtensionRequest {
     subjectAltName: SubjectAltName;
 }
 export interface CertificateSigningRequestInfo {
+    /**
+     * The extensions the requester asks for. A request can carry none: the
+     * object is then empty, and so are its three members.
+     */
     extensionRequest: ExtensionRequest;
+    /** The subject the requester asks for. */
+    subject: DirectoryName;
+    /** The public key of the requester: its type, its curve, its length. */
+    subjectPublicKeyInfo: SubjectPublicKeyInfo;
+    /**
+     * The algorithm of the signature the request carries over itself, e.g.
+     * "ecdsaWithSHA384". {@link exploreCertificateSigningRequest} sets it;
+     * {@link readCertificationRequestInfo} reads the inner part only, which
+     * does not hold it.
+     */
+    signatureAlgorithm?: AlgorithmIdentifier;
 }
 
 function _readExtensionRequest(buffer: Buffer): ExtensionRequest {
@@ -66,26 +98,44 @@ function _readExtensionRequest(buffer: Buffer): ExtensionRequest {
     return result;
 }
 
+/**
+ * Finds the extensionRequest among the attributes of a request. There can
+ * be other attributes before it (a challenge password), or no attribute.
+ */
+function _findExtensionRequest(buffer: Buffer, attributesBlock: BlockInfo): ExtensionRequest {
+    for (const attribute of readStruct(buffer, attributesBlock)) {
+        // Attribute ::= SEQUENCE { type OBJECT IDENTIFIER, values SET OF ANY }
+        const parts = readStruct(buffer, attribute);
+        if (parts.length < 2 || parts[0].tag !== TagType.OBJECT_IDENTIFIER) {
+            continue;
+        }
+        if (readObjectIdentifier(buffer, parts[0]).name === "extensionRequest") {
+            return _readExtensionRequest(getBlock(buffer, parts[1]));
+        }
+    }
+    return {} as ExtensionRequest;
+}
+
+/**
+ *     CertificationRequestInfo ::= SEQUENCE {
+ *         version       INTEGER,
+ *         subject       Name,
+ *         subjectPKInfo SubjectPublicKeyInfo,
+ *         attributes    [0] Attributes }
+ */
 export function readCertificationRequestInfo(buffer: Buffer, block: BlockInfo): CertificateSigningRequestInfo {
     const blocks = readStruct(buffer, block);
-    if (blocks.length === 4) {
-        const extensionRequestBlock = findBlockAtIndex(blocks, 0);
-        if (!extensionRequestBlock) {
-            throw new Error("cannot find extensionRequest block");
-        }
-        const blocks1 = readStruct(buffer, extensionRequestBlock);
-        const blocks2 = readStruct(buffer, blocks1[0]);
-        const identifier = readObjectIdentifier(buffer, blocks2[0]);
-        if (identifier.name !== "extensionRequest") {
-            throw new Error(" Cannot find extension Request in ASN1 block");
-        }
-        const buf = getBlock(buffer, blocks2[1]);
-
-        const extensionRequest = _readExtensionRequest(buf);
-
-        return { extensionRequest };
+    if (blocks.length < 3 || blocks.length > 4) {
+        throw new Error("Invalid certificate signing request: CertificationRequestInfo must have 3 or 4 elements");
     }
-    throw new Error("Invalid CSR or ");
+    const subject = readDirectoryName(buffer, blocks[1]);
+    const subjectPublicKeyInfo = readSubjectPublicKeyInfo(buffer, blocks[2]);
+
+    // a request with no extension to ask for has an empty attribute set, or none
+    const attributesBlock = findBlockAtIndex(blocks, 0);
+    const extensionRequest = attributesBlock ? _findExtensionRequest(buffer, attributesBlock) : ({} as ExtensionRequest);
+
+    return { extensionRequest, subject, subjectPublicKeyInfo };
 }
 
 // see https://tools.ietf.org/html/rfc2986 : Certification Request Syntax Specification Version 1.7
@@ -94,5 +144,6 @@ export function exploreCertificateSigningRequest(crl: Buffer): CertificateSignin
     const blockInfo = readTag(crl, 0);
     const blocks = readStruct(crl, blockInfo);
     const csrInfo = readCertificationRequestInfo(crl, blocks[0]);
+    csrInfo.signatureAlgorithm = readAlgorithmIdentifier(crl, blocks[1]);
     return csrInfo;
 }
