@@ -1,30 +1,14 @@
 # Security Policy
 
-We take the security of Node-OPCUA Crypto very seriously. If you believe you have found a security vulnerability, please do **NOT** file a public GitHub issue, and do **NOT** post details publicly.
+`node-opcua-crypto` follows the security policy of node-opcua: [node-opcua/SECURITY.md](https://github.com/node-opcua/node-opcua/blob/master/SECURITY.md). That policy gives our response targets, the disclosure timeline, the credit rules, and how members of the [NodeOPCUA Support Program](https://support.sterfive.com) receive updates.
 
-Please report all security vulnerabilities using GitHub's **Private Vulnerability Reporting** mechanism. This ensures that the vulnerability is kept confidential until a patch is released and our members have been pre-notified and protected.
+We fix security weaknesses in the latest release series of `node-opcua-crypto`.
 
----
+## How to report a security weakness
 
-## 🔒 How to Report a Security Vulnerability Privately
+Do not open a public issue, and do not publish the details.
 
-1. Go to the **[node-opcua/node-opcua-crypto](https://github.com/node-opcua/node-opcua-crypto)** repository on GitHub.
-2. Click on the **Security** tab under the repository name.
-3. In the left-hand sidebar, click on **Advisories**.
-4. Click on the **Report a vulnerability** button.
-5. Fill out the form with details, steps to reproduce, and any proof-of-concept code.
-6. Click **Submit report**.
+- **Preferred:** use GitHub Private Vulnerability Reporting in this repository: [Report a vulnerability](https://github.com/node-opcua/node-opcua-crypto/security/advisories/new).
+- **Alternative:** send an email to `security@sterfive.com`.
 
-Our security team will review your report immediately and coordinate a private fix and a security advisory release.
-
----
-
-## 📧 Alternative Reporting
-
-If you are unable to use GitHub's private advisory form for any reason, please email us directly and securely at **[security@sterfive.com](mailto:security@sterfive.com)**.
-
----
-
-## 🛡️ Early CVE Access & Remediation
-
-Subscribers to the **[Node-OPCUA Membership Program](https://support.sterfive.com)** receive advanced access to security vulnerability disclosures (CVEs) and pre-remediation patches before public announcement.
+Report a weakness in the repository that holds the code. A weakness in `node-opcua-crypto` goes here. A weakness in `node-opcua` goes to [node-opcua](https://github.com/node-opcua/node-opcua/security/advisories/new).
