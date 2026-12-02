@@ -16,7 +16,31 @@ jobs:
         strategy:
             matrix:
                 node-version: [24.x]
-                os: [ubuntu-22.04, ubuntu-latest, macos-latest, windows-latest]
+                os: [ubuntu-22.04, ubuntu-latest, windows-latest]
+        runs-on: ${{ matrix.os }}
+
+        steps:
+            - uses: actions/checkout@v7
+            - name: Use Node.js ${{ matrix.node-version }}
+              uses: actions/setup-node@v7
+              with:
+                  node-version: ${{ matrix.node-version }}
+            - run: npm install
+            - name: Cache dependencies
+              uses: actions/cache@v6
+              with:
+                  key: ${{ runner.os }}-node-modules-${{ github.sha }}
+                  path: node_modules
+
+    # macOS runners are often not available: a macOS job may wait in the queue and
+    # then fail without running. So no other job waits on this one, and its failure
+    # does not fail the run.
+    prepare-macos:
+        continue-on-error: true
+        strategy:
+            matrix:
+                node-version: [24.x]
+                os: [macos-latest]
         runs-on: ${{ matrix.os }}
 
         steps:
@@ -113,6 +137,8 @@ jobs:
 
     test-new:
         needs: build
+        # a macOS job that gets no runner fails the leg, not the run (see prepare-macos)
+        continue-on-error: ${{ matrix.os == 'macos-latest' }}
         strategy:
             matrix:
                 node-version: [20.x, 22.x, 24.x]
