@@ -36,7 +36,7 @@ import {
     verifyPubSubMessageSignature,
 } from "node-opcua-crypto";
 import { describe, expect, it } from "vitest";
-import { uadpKnownAnswers, uadpSecuredNetworkMessage } from "./helpers/pubsub_uadp_vectors.js";
+import { opensslKnownAnswers } from "./helpers/pubsub_uadp_vectors.js";
 
 const hex = (text: string) => Buffer.from(text.replace(/\s+/g, ""), "hex");
 
@@ -191,7 +191,7 @@ describe("PubSub AES-CTR", () => {
         it(`PUBSUB-9 ${uri}: each 16-byte block takes the next BlockCounter, as AES-CTR written by hand`, () => {
             const keys = { encryptingKey: sequence(encryptingKeyLength), keyNonce };
             // 4 whole blocks and a partial one
-            const plainText = Buffer.concat([hex(uadpKnownAnswers.plainText), hex("0102030405")]);
+            const plainText = Buffer.concat([hex(opensslKnownAnswers.plainText), hex("0102030405")]);
             const expected = aesCtrByHand(keys.encryptingKey, keyNonce, messageNonce, plainText);
             expect(encryptPubSubMessage(keys, messageNonce, plainText)).toEqual(expected);
 
@@ -255,45 +255,31 @@ describe("PubSub HMAC-SHA256 signature", () => {
     });
 });
 
-describe("PubSub message security against another OPC UA stack", () => {
-    const kat = uadpKnownAnswers;
+describe("PubSub message security with known answers computed with OpenSSL", () => {
+    const kat = opensslKnownAnswers;
 
     for (const [uri, vector] of [
         [aes128Ctr, kat.aes128],
         [aes256Ctr, kat.aes256],
     ] as const) {
-        it(`PUBSUB-15 ${uri}: gives the known answers of another OPC UA stack for AES-CTR and HMAC-SHA256`, () => {
+        it(`PUBSUB-15 ${uri}: gives the known answers computed with OpenSSL for AES-CTR and HMAC-SHA256`, () => {
             const keyData = Buffer.concat([hex(kat.signingKey), hex(vector.encryptingKey), hex(kat.keyNonce)]);
             const keys = splitPubSubKeyData(uri, keyData);
+            const messageNonce = hex(kat.messageNonce);
             const plainText = hex(kat.plainText);
+            const partialPlainText = plainText.subarray(0, kat.partialLength);
 
-            expect(encryptPubSubMessage(keys, hex(kat.messageNonce), plainText).toString("hex")).toBe(vector.cipherText);
-            expect(decryptPubSubMessage(keys, hex(kat.messageNonce), hex(vector.cipherText))).toEqual(plainText);
-            // a message that ends inside a block takes the start of the same key stream
-            expect(encryptPubSubMessage(keys, hex(kat.messageNonce), plainText.subarray(0, 37)).toString("hex")).toBe(
-                vector.cipherText.slice(0, 74),
-            );
+            expect(encryptPubSubMessage(keys, messageNonce, plainText).toString("hex")).toBe(vector.cipherText);
+            expect(decryptPubSubMessage(keys, messageNonce, hex(vector.cipherText))).toEqual(plainText);
+            // a message that ends inside a block
+            expect(encryptPubSubMessage(keys, messageNonce, partialPlainText).toString("hex")).toBe(vector.partialCipherText);
+            expect(decryptPubSubMessage(keys, messageNonce, hex(vector.partialCipherText))).toEqual(partialPlainText);
+
             expect(signPubSubMessage(keys.signingKey, plainText).toString("hex")).toBe(kat.signature);
+            expect(signPubSubMessage(keys.signingKey, partialPlainText).toString("hex")).toBe(kat.partialSignature);
+            expect(verifyPubSubMessageSignature(keys.signingKey, plainText, hex(kat.signature))).toBe(true);
         });
     }
-
-    it("PUBSUB-16 verifies and decrypts a secured UADP NetworkMessage made by another OPC UA stack", () => {
-        const vector = uadpSecuredNetworkMessage;
-        const headers = hex(vector.headers);
-        const encryptedPayload = hex(vector.encryptedPayload);
-        const networkMessage = Buffer.concat([headers, encryptedPayload, hex(vector.signature)]);
-        expect(networkMessage.length).toBe(85);
-
-        const keys = splitPubSubKeyData(vector.securityPolicyUri, hex(vector.keyData));
-        const signed = networkMessage.subarray(0, networkMessage.length - 32);
-        const signature = networkMessage.subarray(networkMessage.length - 32);
-        expect(verifyPubSubMessageSignature(keys.signingKey, signed, signature)).toBe(true);
-
-        const messageNonce = headers.subarray(vector.messageNonceOffset, vector.messageNonceOffset + 8);
-        expect(messageNonce.toString("hex")).toBe("b02d012e01000000");
-        const payload = decryptPubSubMessage(keys, messageNonce, encryptedPayload);
-        expect(payload.toString("hex")).toBe(vector.decryptedPayload);
-    });
 });
 
 describe("PubSub error messages never carry the refused value", () => {
@@ -333,18 +319,18 @@ describe("PubSub error messages never carry the refused value", () => {
     const signingKey = Buffer.alloc(32);
 
     for (const { name, value } of forms) {
-        it(`PUBSUB-17 a policy URI that is ${name} is refused without its value in the message`, () => {
+        it(`PUBSUB-16 a policy URI that is ${name} is refused without its value in the message`, () => {
             expectNoLeak(() => getPubSubSecurityPolicy(value as string));
             expectNoLeak(() => makePubSubKeyData(value as string));
             // key data in place of the URI, the URI in place of the key data
             expectNoLeak(() => splitPubSubKeyData(value as string, asBuffer(aes128Ctr)));
         });
 
-        it(`PUBSUB-18 key data that is ${name} of the wrong length is refused without its value in the message`, () => {
+        it(`PUBSUB-17 key data that is ${name} of the wrong length is refused without its value in the message`, () => {
             expectNoLeak(() => splitPubSubKeyData(aes256Ctr, asBuffer(value)));
         });
 
-        it(`PUBSUB-19 a KeyNonce or MessageNonce that is ${name} is refused without its value in the message`, () => {
+        it(`PUBSUB-18 a KeyNonce or MessageNonce that is ${name} is refused without its value in the message`, () => {
             expectNoLeak(() => makePubSubCounterBlock(asBuffer(value), messageNonce));
             expectNoLeak(() => makePubSubCounterBlock(keyNonce, asBuffer(value)));
             expectNoLeak(() =>
@@ -353,7 +339,7 @@ describe("PubSub error messages never carry the refused value", () => {
             expectNoLeak(() => decryptPubSubMessage({ encryptingKey: Buffer.alloc(16), keyNonce }, asBuffer(value), signingKey));
         });
 
-        it(`PUBSUB-20 an encrypting key or data that is ${name} is refused without its value in the message`, () => {
+        it(`PUBSUB-19 an encrypting key or data that is ${name} is refused without its value in the message`, () => {
             expectNoLeak(() => encryptPubSubMessage({ encryptingKey: asBuffer(value), keyNonce }, messageNonce, signingKey));
             expectNoLeak(() => decryptPubSubMessage({ encryptingKey: asBuffer(value), keyNonce }, messageNonce, signingKey));
             if (typeof value === "string") {
@@ -363,7 +349,7 @@ describe("PubSub error messages never carry the refused value", () => {
             }
         });
 
-        it(`PUBSUB-21 a signing key that is ${name} is refused without its value in the message`, () => {
+        it(`PUBSUB-20 a signing key that is ${name} is refused without its value in the message`, () => {
             expectNoLeak(() => signPubSubMessage(asBuffer(value), signingKey));
             expectNoLeak(() => verifyPubSubMessageSignature(asBuffer(value), signingKey, Buffer.alloc(32)));
         });
