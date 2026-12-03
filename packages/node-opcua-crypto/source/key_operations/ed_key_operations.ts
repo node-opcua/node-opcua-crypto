@@ -22,6 +22,7 @@
 // ---------------------------------------------------------------------------------------------------------------------
 
 import type { EdDsaKeyName } from "../x509/_key_algorithm.js";
+import { hasSyncSigning } from "./ec_key_operations.js";
 
 /**
  * The facts about an EdDSA key (RFC 8032) that callers need before they
@@ -44,12 +45,16 @@ export interface EdKeyMetadata {
  * no DER form to convert.
  *
  * An object of this interface has the same methods as an
- * {@link IEcKeyOperations} one: the `keyType` of its metadata tells them
- * apart.
+ * {@link IEcKeyOperations} one: its `keyType` property tells them apart at
+ * once, with no call to make, so that code which takes either never signs
+ * with EdDSA where ECDSA is expected.
  *
  * The private key is never obtainable through this object.
  */
 export interface IEdKeyOperations {
+    /** Always `"Ed"`: what {@link isEdKeyOperations} and `isEcKeyOperations` look at. */
+    readonly keyType: "Ed";
+
     /** Sign `data` with EdDSA: {@link EdKeyMetadata.signatureLength} bytes. */
     sign(data: Uint8Array): Promise<Buffer>;
 
@@ -76,5 +81,14 @@ export interface IEdKeyOperations {
  * methods are required together.
  */
 export function hasSyncEdKeyOperations(ops: IEdKeyOperations): boolean {
-    return typeof ops.signSync === "function" && typeof ops.getKeyMetadataSync === "function";
+    return hasSyncSigning(ops);
+}
+
+/** True when `value` implements {@link IEdKeyOperations}: it signs, tells its metadata, and says `keyType: "Ed"`. */
+export function isEdKeyOperations(value: unknown): value is IEdKeyOperations {
+    if (value === null || typeof value !== "object") {
+        return false;
+    }
+    const candidate = value as IEdKeyOperations;
+    return candidate.keyType === "Ed" && typeof candidate.sign === "function" && typeof candidate.getKeyMetadata === "function";
 }

@@ -21,9 +21,10 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // ---------------------------------------------------------------------------------------------------------------------
 
-import { createPrivateKey, createPublicKey, type KeyObject, sign as signWithNodeCrypto } from "node:crypto";
-import { type CaSignAlgorithm, type CaSigner, isKeyObject, type PrivateKey } from "../source/index.js";
+import { type KeyObject, sign as signWithNodeCrypto } from "node:crypto";
+import type { CaSignAlgorithm, CaSigner, PrivateKey } from "../source/index.js";
 import { ecdsaAlgorithmOfCurve, edDsaKeyNameOf } from "../source/x509/_key_algorithm.js";
+import { privateKeyObjectOf, spkiOfPrivateKey } from "./_private_key_object.js";
 
 const nodeHashNames = { "SHA-256": "sha256", "SHA-384": "sha384", "SHA-512": "sha512" } as const;
 
@@ -43,11 +44,7 @@ const nodeHashNames = { "SHA-256": "sha256", "SHA-384": "sha384", "SHA-512": "sh
  * The private key stays inside `node:crypto`: it is never exported.
  */
 export function caSignerFromPrivateKey(privateKey: PrivateKey | KeyObject): CaSigner {
-    const given = isKeyObject(privateKey) ? privateKey : (privateKey as PrivateKey | undefined)?.hidden;
-    const key = (typeof given === "string" ? createPrivateKey(given) : given) as KeyObject;
-    if (!isKeyObject(key) || key.type !== "private") {
-        throw new Error("caSignerFromPrivateKey: a private key is required");
-    }
+    const key = privateKeyObjectOf(privateKey, "caSignerFromPrivateKey");
 
     let algorithm: CaSignAlgorithm;
     switch (key.asymmetricKeyType) {
@@ -71,8 +68,7 @@ export function caSignerFromPrivateKey(privateKey: PrivateKey | KeyObject): CaSi
     return {
         algorithm,
         async getPublicKey(): Promise<ArrayBuffer> {
-            const spki = createPublicKey(key).export({ type: "spki", format: "der" });
-            return new Uint8Array(spki).slice().buffer;
+            return spkiOfPrivateKey(key);
         },
         async sign(tbs: Uint8Array): Promise<ArrayBuffer> {
             // r || s for ECDSA, as a CaSigner must return it; ignored for RSA and EdDSA
