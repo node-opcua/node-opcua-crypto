@@ -46,6 +46,53 @@ import { describe, expect, it } from "vitest";
 
 const hex = (text: string) => Buffer.from(text.replace(/\s+/g, ""), "hex");
 
+/** What a new Node process writes to stderr while it runs `script` as a module, with no NODE_OPTIONS that could hide a warning. */
+function stderrOfModule(script: string): string {
+    const stderrFile = path.join(os.tmpdir(), `node-opcua-crypto-stderr-${process.pid}.txt`);
+    const stderr = fs.openSync(stderrFile, "w");
+    try {
+        execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+            cwd: __dirname,
+            env: { ...process.env, NODE_OPTIONS: "" },
+            stdio: ["ignore", "ignore", stderr],
+        });
+        return fs.readFileSync(stderrFile, "utf-8");
+    } finally {
+        fs.closeSync(stderr);
+        fs.rmSync(stderrFile, { force: true });
+    }
+}
+
+/** A DER element: `tag`, its length, and `content`. */
+function derElement(tag: number, content: Buffer): Buffer {
+    const length = content.length;
+    const lengthBytes =
+        length < 0x80
+            ? Buffer.from([length])
+            : length < 0x100
+              ? Buffer.from([0x81, length])
+              : Buffer.from([0x82, length >> 8, length & 0xff]);
+    return Buffer.concat([Buffer.from([tag]), lengthBytes, content]);
+}
+
+/** The elements inside the DER SEQUENCE `der`, each with its tag and length. */
+function derChildren(der: Buffer): Buffer[] {
+    const elementEnd = (at: number) => {
+        const first = der[at + 1];
+        if (first < 0x80) {
+            return at + 2 + first;
+        }
+        const count = first & 0x7f;
+        return at + 2 + count + der.readUIntBE(at + 2, count);
+    };
+    const contentStart = (at: number) => at + 2 + (der[at + 1] < 0x80 ? 0 : der[at + 1] & 0x7f);
+    const children: Buffer[] = [];
+    for (let at = contentStart(0); at < elementEnd(0); at = elementEnd(at)) {
+        children.push(der.subarray(at, elementEnd(at)));
+    }
+    return children;
+}
+
 function verifiedByNode(certificatePem: string): boolean {
     const certificate = new nodeCrypto.X509Certificate(certificatePem);
     return certificate.verify(certificate.publicKey);
@@ -64,6 +111,27 @@ describe("an ephemeral key on X25519 and X448 (RFC 7748)", () => {
         expect(alice.publicKey.toString("hex")).toBe("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a");
         expect(bob.publicKey.toString("hex")).toBe("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
         const expected = "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742";
+        expect(alice.computeSharedSecret(bob.publicKey).toString("hex")).toBe(expected);
+        expect(bob.computeSharedSecret(alice.publicKey).toString("hex")).toBe(expected);
+    });
+
+    it("X448 gives the shared secret of RFC 7748, 6.2", () => {
+        const alice = EphemeralEcKey.fromPrivateKey(
+            "x448",
+            hex("9a8f4925d1519f5775cf46b04b5800d4ee9ee8bae8bc5565d498c28dd9c9baf574a9419744897391006382a6f127ab1d9ac2d8c0a598726b"),
+        );
+        const bob = EphemeralEcKey.fromPrivateKey(
+            "x448",
+            hex("1c306a7ac2a0e2e0990b294470cba339e6453772b075811d8fad0d1d6927c120bb5ee8972b0d3e21374c9c921b09d1b0366f10b65173992d"),
+        );
+        expect(alice.publicKey.toString("hex")).toBe(
+            "9b08f7cc31b7e3e67d22d5aea121074a273bd2b83de09c63faa73d2c22c5d9bbc836647241d953d40c5b12da88120d53177f80e532c41fa0",
+        );
+        expect(bob.publicKey.toString("hex")).toBe(
+            "3eb7a829b0cd20f5bcfc0b599b6feccf6da4627107bdb0d4f345b43027d8b972fc3e34fb4232a13ca706dcb57aec3dae07bdc1c67bf33609",
+        );
+        const expected =
+            "07fff4181ac6cc95ec1c16a94a0f74d12da232ce40a77552281d282bb60c0b56fd2464c335543936521c24403085d59a449a5037514a879d";
         expect(alice.computeSharedSecret(bob.publicKey).toString("hex")).toBe(expected);
         expect(bob.computeSharedSecret(alice.publicKey).toString("hex")).toBe(expected);
     });
@@ -110,6 +178,23 @@ describe("the check of an EdDSA signature (RFC 8032)", () => {
         });
         const signature = hex(
             "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+        );
+        expect(verifyEdDsaSignature(Buffer.alloc(0), signature, publicKey)).toBe(true);
+    });
+
+    it("Ed448: the signature of the blank message of RFC 8032, 7.4", () => {
+        const publicKey = nodeCrypto.createPublicKey({
+            key: {
+                kty: "OKP",
+                crv: "Ed448",
+                x: hex(
+                    "5fd7449b59b461fd2ce787ec616ad46a1da1342485a70e1f8a0ea75d80e96778edf124769b46c7061bd6783df1e50f6cd1fa1abeafe8256180",
+                ).toString("base64url"),
+            },
+            format: "jwk",
+        });
+        const signature = hex(
+            "533a37f6bbe457251f023c0d88f976ae2dfb504a843e34d2074fd823d41a591f2b233f034f628281f2fd7a22ddd47d7828c59bd0a21bfd3980ff0d2028d4b18a9df63e006c5d1c2d345b925d8dc00b4104852db99ac5c7cdda8530a113a0f4dbb61149f05a7363268c71d95808ff2e652600",
         );
         expect(verifyEdDsaSignature(Buffer.alloc(0), signature, publicKey)).toBe(true);
     });
@@ -348,27 +433,39 @@ describe("an EdDSA certificate authority, checked by this package", { timeout: 6
         });
     }
 
-    it("an Ed448 signer makes a certificate without the experimental warning of WebCrypto", () => {
-        const script = `
+    it("an Ed448 signer makes a certificate without the experimental warning of WebCrypto", (context) => {
+        const warning = /Ed448 Web Crypto API algorithm is an experimental feature/;
+        // the control: Ed448 through WebCrypto warns, so a missing warning below says something
+        const control = stderrOfModule(`await crypto.subtle.generateKey({ name: "Ed448" }, true, ["sign"]);`);
+        if (!warning.test(control)) {
+            // this Node no longer has Ed448 as an experimental feature: there is no warning to avoid
+            context.skip();
+        }
+        const stderr = stderrOfModule(`
             import nodeCrypto from "node:crypto";
             import { CertificatePurpose, caSignerFromPrivateKey, createSelfSignedCertificate } from "node-opcua-crypto";
             const signer = caSignerFromPrivateKey(nodeCrypto.generateKeyPairSync("ed448").privateKey);
             await createSelfSignedCertificate({ privateKey: signer, subject: "CN=x", purpose: CertificatePurpose.ForApplication });
-            process.stdout.write("made");
-        `;
-        const stderrFile = path.join(os.tmpdir(), `ed448-warning-${process.pid}.txt`);
-        const stderr = fs.openSync(stderrFile, "w");
-        try {
-            const stdout = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
-                cwd: __dirname,
-                stdio: ["ignore", "pipe", stderr],
-            }).toString();
-            expect(stdout).toBe("made");
-            expect(fs.readFileSync(stderrFile, "utf-8")).not.toMatch(/Ed448 Web Crypto API algorithm is an experimental feature/);
-        } finally {
-            fs.closeSync(stderr);
-            fs.rmSync(stderrFile, { force: true });
-        }
+        `);
+        expect(stderr).not.toMatch(warning);
+    });
+
+    it("refuses a signature whose algorithm names another type of key than the key of the parent", async () => {
+        // a certificate signed by an RSA key with SHA-256, relabelled as signed by Ed25519 or by ECDSA
+        const rsaKey = nodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
+        const { cert } = await createSelfSignedCertificate({
+            privateKey: caSignerFromPrivateKey(rsaKey),
+            subject: "CN=RsaCA",
+            purpose: CertificatePurpose.ForCertificateAuthority,
+        });
+        const der = convertPEMtoDER(cert);
+        const [tbs, , signatureBits] = derChildren(der);
+        const relabel = (algorithmIdentifier: string) =>
+            derElement(0x30, Buffer.concat([tbs, hex(algorithmIdentifier), signatureBits]));
+        expect(verifyCertificateSignature(der, der)).toBe(true);
+        // AlgorithmIdentifier of Ed25519 (1.3.101.112) and of ecdsa-with-SHA256 (1.2.840.10045.4.3.2)
+        expect(verifyCertificateSignature(relabel("300506032b6570"), der)).toBe(false);
+        expect(verifyCertificateSignature(relabel("300a06082a8648ce3d040302"), der)).toBe(false);
     });
 
     it("refuses an X25519 or X448 private key by its name", async () => {

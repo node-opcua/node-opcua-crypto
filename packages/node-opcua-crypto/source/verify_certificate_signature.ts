@@ -31,6 +31,7 @@ import { readAlgorithmIdentifier, readSignatureValueBin, readStruct, readTag } f
 import type { Certificate } from "./common.js";
 import { exploreCertificate, split_der } from "./crypto_explore_certificate.js";
 import { toPem } from "./crypto_utils.js";
+import { hasOpenSSL } from "./x509/_crypto.js";
 
 /**
  * ECDSA signature algorithms by OID, for an identifier that reaches this
@@ -44,11 +45,32 @@ const ECDSA_SIGNATURE_DIGESTS: Record<string, string> = {
     "1.2.840.10045.4.3.4": "sha512",
 };
 
+/** The EdDSA signature algorithms (RFC 8410), by name and by OID, and the key each one signs with. */
+const EDDSA_SIGNATURE_KEYS: Record<string, "ed25519" | "ed448"> = {
+    Ed25519: "ed25519",
+    "1.3.101.112": "ed25519",
+    Ed448: "ed448",
+    "1.3.101.113": "ed448",
+};
+
 /**
- * The EdDSA signature algorithms (RFC 8410), by name and by OID. EdDSA hashes
- * inside its own algorithm: there is no digest to give.
+ * The type of key that signs under `identifier`, as `exploreCertificate`
+ * names the key of a certificate: "rsa", "ec", "ed25519" or "ed448".
+ * Undefined for an algorithm this function does not classify (RSASSA-PSS),
+ * which is verified as before.
  */
-const EDDSA_SIGNATURE_ALGORITHMS = new Set(["Ed25519", "Ed448", "1.3.101.112", "1.3.101.113"]);
+function signerKeyTypeOf(identifier: string): string | undefined {
+    if (EDDSA_SIGNATURE_KEYS[identifier]) {
+        return EDDSA_SIGNATURE_KEYS[identifier];
+    }
+    if (ECDSA_SIGNATURE_DIGESTS[identifier] || /^ecdsaWith/i.test(identifier)) {
+        return "ec";
+    }
+    if (/WithRSAEncryption$/i.test(identifier) || /^1\.2\.840\.113549\.1\.1\.(2|3|4|5|11|12|13|14)$/.test(identifier)) {
+        return "rsa";
+    }
+    return undefined;
+}
 
 /**
  * The digest to verify a signature under, given its algorithm.
@@ -84,7 +106,18 @@ export function verifyCertificateOrClrSignature(certificateOrCrl: Buffer, parent
     const p = split_der(parentCertificate)[0];
     //xx    const publicKey = extractPublicKeyFromCertificateSync(p);
     const certPem = toPem(p, "CERTIFICATE");
-    if (EDDSA_SIGNATURE_ALGORITHMS.has(signatureAlgorithm.identifier)) {
+    // the signature algorithm names the type of the key that signed: the key of
+    // the parent must be of that type, or the signature is not the one it claims
+    const signerKeyType = signerKeyTypeOf(signatureAlgorithm.identifier);
+    if (signerKeyType && exploreCertificate(p).tbsCertificate.subjectPublicKeyInfo.keyType !== signerKeyType) {
+        return false;
+    }
+    if (EDDSA_SIGNATURE_KEYS[signatureAlgorithm.identifier]) {
+        if (!hasOpenSSL()) {
+            throw new Error(
+                "verifyCertificateOrClrSignature: an EdDSA signature is verified with node:crypto, which the browser build does not have",
+            );
+        }
         return nodeCrypto.verify(null, bufferToBeSigned, certPem, signatureValue);
     }
     const verify = nodeCrypto.createVerify(digestForSignatureAlgorithm(signatureAlgorithm.identifier));
