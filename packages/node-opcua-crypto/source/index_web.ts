@@ -41,6 +41,7 @@ export * from "./identify_der.js";
 export * from "./key_operations/ca_signer_adapter.js";
 export * from "./key_operations/decrypt_long.js";
 export * from "./key_operations/ec_key_operations.js";
+export * from "./key_operations/ed_key_operations.js";
 export * from "./key_operations/key_operations.js";
 export * from "./subject.js";
 export * from "./verify_certificate_signature.js";

@@ -320,7 +320,7 @@ describe("a signer over opaque elliptic curve key operations", { timeout: 60000 
             getKeyMetadata: async () => ({ keyType: "ED25519" }),
         } as unknown as IEcKeyOperations;
         await expect(caSignerFromAnyKeyOperations(other)).rejects.toThrow(
-            /declares a key of type "ED25519": "RSA" and "EC" are supported/,
+            /declares a key of type "ED25519": "RSA", "EC" and "Ed" are supported/,
         );
     });
 

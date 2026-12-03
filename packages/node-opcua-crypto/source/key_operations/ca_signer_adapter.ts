@@ -20,16 +20,17 @@
 // COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // ---------------------------------------------------------------------------------------------------------------------
-import { createVerify } from "node:crypto";
+import * as nodeCrypto from "node:crypto";
 import { toPem } from "../crypto_utils.js";
 import { hasOpenSSL } from "../x509/_crypto.js";
-import { ecdsaAlgorithmOfCurve } from "../x509/_key_algorithm.js";
+import { ecdsaAlgorithmOfCurve, edDsaSignatureLength, isEdDsaKeyName } from "../x509/_key_algorithm.js";
 import { type CaSigner, ecdsaSignatureLength } from "../x509/ca_signer.js";
 import type { EcKeyMetadata, IEcKeyOperations } from "./ec_key_operations.js";
+import type { EdKeyMetadata, IEdKeyOperations } from "./ed_key_operations.js";
 import type { IKeyOperations } from "./key_operations.js";
 
-/** An RSA key or an elliptic curve key, behind its opaque operations. */
-export type AnyKeyOperations = IKeyOperations | IEcKeyOperations;
+/** An RSA key, an elliptic curve key or an EdDSA key, behind its opaque operations. */
+export type AnyKeyOperations = IKeyOperations | IEcKeyOperations | IEdKeyOperations;
 
 const OPENSSL_DIGESTS = { "SHA-256": "sha256", "SHA-384": "sha384", "SHA-512": "sha512" } as const;
 
@@ -47,8 +48,8 @@ const OPENSSL_DIGESTS = { "SHA-256": "sha256", "SHA-384": "sha384", "SHA-512": "
  */
 function signatureVerifier(
     getPublicKey: () => Promise<ArrayBuffer>,
-    hash: keyof typeof OPENSSL_DIGESTS,
-    scheme: "RSASSA-PKCS1-v1_5" | "ECDSA",
+    scheme: "RSASSA-PKCS1-v1_5" | "ECDSA" | "EdDSA",
+    hash: keyof typeof OPENSSL_DIGESTS | null,
 ): (tbs: Uint8Array, signature: Uint8Array) => Promise<void> {
     let publicKeyPem: Promise<string> | undefined;
     return async (tbs, signature) => {
@@ -59,17 +60,15 @@ function signatureVerifier(
         let verifies = false;
         try {
             const key = await publicKeyPem;
-            const verify = createVerify(OPENSSL_DIGESTS[hash]);
-            verify.update(tbs);
-            verify.end();
-            // r || s for ECDSA, which is the form a provider returns
-            verifies = verify.verify(scheme === "ECDSA" ? { key, dsaEncoding: "ieee-p1363" } : key, signature);
+            // EdDSA has no digest to name; r || s for ECDSA, which is the form a provider returns
+            const digest = hash === null ? null : OPENSSL_DIGESTS[hash];
+            verifies = nodeCrypto.verify(digest, tbs, scheme === "ECDSA" ? { key, dsaEncoding: "ieee-p1363" } : key, signature);
         } catch {
             verifies = false;
         }
         if (!verifies) {
             throw new Error(
-                `the signature that the key-operations provider returned does not verify with its own public key (${scheme}, ${hash}):` +
+                `the signature that the key-operations provider returned does not verify with its own public key (${hash === null ? scheme : `${scheme}, ${hash}`}):` +
                     " the provider signs with another key, another hash or another scheme than the one it was asked for",
             );
         }
@@ -101,7 +100,7 @@ export function caSignerFromKeyOperations(ops: IKeyOperations, hash: "SHA-256" =
                 " a CaSigner must be able to produce its public key (SPKI DER), and an opaque key has no other source for it",
         );
     }
-    const assertVerifies = signatureVerifier(() => getPublicKey.call(ops), hash, "RSASSA-PKCS1-v1_5");
+    const assertVerifies = signatureVerifier(() => getPublicKey.call(ops), "RSASSA-PKCS1-v1_5", hash);
     return {
         algorithm: { name: "RSASSA-PKCS1-v1_5", hash: { name: hash } },
         getPublicKey: () => getPublicKey.call(ops),
@@ -150,7 +149,7 @@ export function caSignerFromEcKeyOperations(ops: IEcKeyOperations, metadata: EcK
                 `${metadata.namedCurve}, where ${signatureLength} bytes are expected`,
         );
     }
-    const assertVerifies = signatureVerifier(() => getPublicKey.call(ops), algorithm.hash.name, "ECDSA");
+    const assertVerifies = signatureVerifier(() => getPublicKey.call(ops), "ECDSA", algorithm.hash.name);
     return {
         algorithm,
         getPublicKey: () => getPublicKey.call(ops),
@@ -175,9 +174,54 @@ export function caSignerFromEcKeyOperations(ops: IEcKeyOperations, metadata: EcK
 }
 
 /**
+ * Expose an {@link IEdKeyOperations} as a {@link CaSigner}: the EdDSA form
+ * of {@link caSignerFromEcKeyOperations}, for an Ed25519 or Ed448 key that
+ * lives in an HSM. `metadata` is what the provider declares with
+ * `getKeyMetadata()`; {@link caSignerFromAnyKeyOperations} reads it for you.
+ */
+export function caSignerFromEdKeyOperations(ops: IEdKeyOperations, metadata: EdKeyMetadata): CaSigner {
+    const getPublicKey = ops.getPublicKey;
+    if (typeof getPublicKey !== "function") {
+        throw new Error(
+            "caSignerFromEdKeyOperations requires a key-operations provider that implements getPublicKey():" +
+                " a CaSigner must be able to produce its public key (SPKI DER), and an opaque key has no other source for it",
+        );
+    }
+    if (metadata?.keyType !== "Ed" || !isEdDsaKeyName(metadata.keyName)) {
+        throw new Error('caSignerFromEdKeyOperations: the metadata must describe an "Ed25519" or an "Ed448" key');
+    }
+    const signatureLength = edDsaSignatureLength(metadata.keyName);
+    if (metadata.signatureLength !== signatureLength) {
+        throw new Error(
+            `caSignerFromEdKeyOperations: the metadata declares a signature of ${metadata.signatureLength} bytes for an ` +
+                `${metadata.keyName} key, where ${signatureLength} bytes are expected`,
+        );
+    }
+    const assertVerifies = signatureVerifier(() => getPublicKey.call(ops), "EdDSA", null);
+    return {
+        algorithm: { name: metadata.keyName },
+        getPublicKey: () => getPublicKey.call(ops),
+        async sign(tbs: Uint8Array): Promise<ArrayBuffer> {
+            const signature = await ops.sign(tbs);
+            if (signature.byteLength !== signatureLength) {
+                throw new Error(
+                    `the key-operations provider returned an EdDSA signature of ${signature.byteLength} bytes for an ` +
+                        `${metadata.keyName} key: ${signatureLength} bytes are expected`,
+                );
+            }
+            await assertVerifies(tbs, signature);
+            // copied so the result is a plain ArrayBuffer, not a view into Buffer pool memory
+            const copy = new Uint8Array(signature.byteLength);
+            copy.set(signature);
+            return copy.buffer;
+        },
+    };
+}
+
+/**
  * Expose a key behind its opaque operations as a {@link CaSigner}, for an
- * RSA key and for an elliptic curve key: it asks the provider for its
- * metadata and builds the signer of that key type.
+ * RSA key, an elliptic curve key and an EdDSA key: it asks the provider
+ * for its metadata and builds the signer of that key type.
  */
 export async function caSignerFromAnyKeyOperations(ops: AnyKeyOperations): Promise<CaSigner> {
     const metadata = await ops.getKeyMetadata();
@@ -185,10 +229,13 @@ export async function caSignerFromAnyKeyOperations(ops: AnyKeyOperations): Promi
     if (metadata.keyType === "EC") {
         return caSignerFromEcKeyOperations(ops as IEcKeyOperations, metadata);
     }
+    if (metadata.keyType === "Ed") {
+        return caSignerFromEdKeyOperations(ops as IEdKeyOperations, metadata);
+    }
     if (metadata.keyType === "RSA") {
         return caSignerFromKeyOperations(ops as IKeyOperations);
     }
     throw new Error(
-        `caSignerFromAnyKeyOperations: the key-operations provider declares a key of type "${keyType}": "RSA" and "EC" are supported`,
+        `caSignerFromAnyKeyOperations: the key-operations provider declares a key of type "${keyType}": "RSA", "EC" and "Ed" are supported`,
     );
 }

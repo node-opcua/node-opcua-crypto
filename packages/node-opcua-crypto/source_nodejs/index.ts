@@ -25,6 +25,7 @@ export * from "./ca_signer_from_private_key.js";
 export * from "./ecc_secure_channel.js";
 export * from "./generate_private_key_filename.js";
 export * from "./local_ec_key_operations.js";
+export * from "./local_ed_key_operations.js";
 export * from "./permissions.js";
 export * from "./pkcs12.js";
 export * from "./pubsub_message_security.js";
