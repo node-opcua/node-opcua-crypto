@@ -404,14 +404,26 @@ function withX509AlgorithmNames(crypto: Crypto): Crypto {
                 };
             }
             if (prop === "importKey") {
-                return (format: unknown, keyData: unknown, algorithm: AlgorithmIdentifier, ...rest: unknown[]) =>
-                    (value as (...args: unknown[]) => unknown).call(
-                        target,
-                        format,
-                        keyData,
-                        toWebCryptoAlgorithm(algorithm),
-                        ...rest,
-                    );
+                // the name of the x509 library first, which a crypto that names Ed448
+                // EdDSA itself reads; the name of Node when that one is refused
+                return async (format: unknown, keyData: unknown, algorithm: AlgorithmIdentifier, ...rest: unknown[]) => {
+                    const importWith = (algorithmOfKey: AlgorithmIdentifier) =>
+                        (value as (...args: unknown[]) => Promise<CryptoKey>).call(
+                            target,
+                            format,
+                            keyData,
+                            algorithmOfKey,
+                            ...rest,
+                        );
+                    if (typeof algorithm !== "object" || (algorithm as { name?: string }).name !== "EdDSA") {
+                        return importWith(algorithm);
+                    }
+                    try {
+                        return await importWith(algorithm);
+                    } catch {
+                        return importWith(toWebCryptoAlgorithm(algorithm));
+                    }
+                };
             }
             return value.bind(target);
         },
