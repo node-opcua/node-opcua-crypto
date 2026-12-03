@@ -86,6 +86,23 @@ describe("test derived key making", () => {
         expect(buf.length).toBe(min_length);
     });
 
+    it("makes the p_HASH of HMAC-SHA384 (makePseudoRandomBuffer) - SHA384", () => {
+        const minLength = 100;
+        const buf = makePseudoRandomBuffer(secret, seed, minLength, "SHA384");
+        expect(buf.length).toBe(minLength);
+        // P_SHA384(secret, seed) = HMAC(secret, A(1) + seed) + HMAC(secret, A(2) + seed) + ..., A(i) = HMAC(secret, A(i-1))
+        const hmac = (message: Buffer) => createHmac("sha384", secret).update(message).digest();
+        const a1 = hmac(seed);
+        const a2 = hmac(a1);
+        const a3 = hmac(a2);
+        const expected = Buffer.concat([
+            hmac(Buffer.concat([a1, seed])),
+            hmac(Buffer.concat([a2, seed])),
+            hmac(Buffer.concat([a3, seed])),
+        ]);
+        expect(buf.toString("hex")).toBe(expected.subarray(0, minLength).toString("hex"));
+    });
+
     function perform_symmetric_encryption_test(options: ComputeDerivedKeysOptions): void {
         const derivedKeys = computeDerivedKeys(secret, seed, options);
 
