@@ -21,13 +21,18 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // ---------------------------------------------------------------------------------------------------------------------
 import * as nodeCrypto from "node:crypto";
-import { createVerify } from "node:crypto";
 import type { PublicKeyType } from "@peculiar/x509";
 import { CertificatePurpose } from "../common.js";
 import { toPem } from "../crypto_utils.js";
 import { ensurePemTrailingNewline, getCrypto, hasOpenSSL, x509 } from "./_crypto.js";
 import { getAttributes } from "./_get_attributes.js";
-import { type CertificateKeyType, isEcdsaCurveName, keyTypeOfAlgorithm } from "./_key_algorithm.js";
+import {
+    type CertificateKeyType,
+    type EdDsaKeyName,
+    edDsaKeyNameOfAlgorithm,
+    isEcdsaCurveName,
+    keyTypeOfAlgorithm,
+} from "./_key_algorithm.js";
 import {
     buildAuthorityKeyIdentifierFromIssuer,
     buildRevocationExtensions,
@@ -121,6 +126,34 @@ const OPENSSL_DIGESTS: Record<string, string> = {
     "SHA-512": "sha512",
 };
 
+/** The EdDSA key of a request and of its signature, `Ed25519` or `Ed448`, when the two are the same one. */
+function edDsaKeyOfRequest(csr: x509.Pkcs10CertificateRequest): EdDsaKeyName | undefined {
+    const keyName = edDsaKeyNameOfAlgorithm(csr.publicKey.algorithm);
+    return keyName && keyName === edDsaKeyNameOfAlgorithm(csr.signatureAlgorithm) ? keyName : undefined;
+}
+
+/**
+ * The judge of a request with an EdDSA key: undefined for any other request.
+ * WebCrypto in Node cannot read the name the x509 library gives Ed448, so a
+ * request whose bytes cannot be read here is refused, and not handed on.
+ */
+function verifyEdDsaRequest(csr: x509.Pkcs10CertificateRequest): boolean | undefined {
+    if (!edDsaKeyOfRequest(csr)) {
+        return undefined;
+    }
+    const toBeSigned = (csr as unknown as { tbs?: ArrayBuffer }).tbs;
+    if (!toBeSigned || typeof toBeSigned.byteLength !== "number") {
+        return false;
+    }
+    try {
+        const publicKeyPem = toPem(Buffer.from(csr.publicKey.rawData), "PUBLIC KEY");
+        // EdDSA hashes inside its own algorithm: no digest is given
+        return nodeCrypto.verify(null, new Uint8Array(toBeSigned), publicKeyPem, new Uint8Array(csr.signature));
+    } catch {
+        return false;
+    }
+}
+
 /**
  * Verifies the signature a request carries over itself, with OpenSSL.
  *
@@ -144,37 +177,6 @@ const OPENSSL_DIGESTS: Record<string, string> = {
  * any other key or signature. The caller then asks WebCrypto, as before.
  * Each request has one judge, never two.
  */
-/** The EdDSA key of a request and of its signature, `Ed25519` or `Ed448`, when the two are the same one. */
-function edDsaKeyOfRequest(csr: x509.Pkcs10CertificateRequest): "Ed25519" | "Ed448" | undefined {
-    // @peculiar/x509 names an Ed448 key { name: "EdDSA", namedCurve: "Ed448" }
-    const nameOf = (algorithm: { name: string; namedCurve?: string }) =>
-        algorithm.name === "EdDSA" ? algorithm.namedCurve : algorithm.name;
-    const keyName = nameOf(csr.publicKey.algorithm as { name: string; namedCurve?: string });
-    const signatureName = nameOf(csr.signatureAlgorithm as { name: string; namedCurve?: string });
-    if ((keyName === "Ed25519" || keyName === "Ed448") && keyName === signatureName) {
-        return keyName;
-    }
-    return undefined;
-}
-
-/** The judge of a request with an EdDSA key: undefined for any other request. */
-function verifyEdDsaRequest(csr: x509.Pkcs10CertificateRequest): boolean | undefined {
-    if (!edDsaKeyOfRequest(csr)) {
-        return undefined;
-    }
-    const toBeSigned = (csr as unknown as { tbs?: ArrayBuffer }).tbs;
-    if (!toBeSigned || typeof toBeSigned.byteLength !== "number") {
-        return undefined;
-    }
-    try {
-        const publicKeyPem = toPem(Buffer.from(csr.publicKey.rawData), "PUBLIC KEY");
-        // EdDSA hashes inside its own algorithm: no digest is given
-        return nodeCrypto.verify(null, new Uint8Array(toBeSigned), publicKeyPem, new Uint8Array(csr.signature));
-    } catch {
-        return false;
-    }
-}
-
 function verifyRequestSignatureWithOpenSSL(csr: x509.Pkcs10CertificateRequest): boolean | undefined {
     if (!hasOpenSSL()) {
         return undefined;
@@ -204,7 +206,7 @@ function verifyRequestSignatureWithOpenSSL(csr: x509.Pkcs10CertificateRequest): 
         return undefined;
     }
     try {
-        const verify = createVerify(digest);
+        const verify = nodeCrypto.createVerify(digest);
         verify.update(new Uint8Array(toBeSigned));
         verify.end();
         const publicKeyPem = toPem(Buffer.from(csr.publicKey.rawData), "PUBLIC KEY");

@@ -26,6 +26,7 @@ import {
     type EdPrivateKeyAlgorithm,
     edDsaKeyNameOf,
     isEdDsaKeyName,
+    isEdPrivateKeyAlgorithm,
     type RsaModulusLength,
     readPkcs8KeyAlgorithm,
     toWebCryptoCurveName,
@@ -37,6 +38,7 @@ export type {
     EcNamedCurve,
     EcPrivateKeyAlgorithm,
     EdDsaKeyName,
+    EdKeyType,
     EdPrivateKeyAlgorithm,
     RsaModulusLength,
 } from "./_key_algorithm.js";
@@ -57,7 +59,7 @@ export async function generateKeyPair(
     const crypto = getCrypto();
 
     if (typeof keyAlgorithm !== "number") {
-        if (keyAlgorithm?.type === "ed25519" || keyAlgorithm?.type === "ed448") {
+        if (isEdPrivateKeyAlgorithm(keyAlgorithm)) {
             const edAlg = { name: edDsaKeyNameOf(keyAlgorithm) };
             return (await crypto.subtle.generateKey(edAlg, true, ["sign", "verify"])) as CryptoKeyPair;
         }

@@ -62,30 +62,73 @@ export interface AnyCurvePrivateKeyAlgorithm {
  */
 export type EdDsaKeyName = "Ed25519" | "Ed448";
 
+/** The two EdDSA keys under the names Node gives them in `KeyObject.asymmetricKeyType`. */
+export type EdKeyType = "ed25519" | "ed448";
+
 /** Asks for an EdDSA key (RFC 8032) where a number asks for an RSA key of that size. */
 export interface EdPrivateKeyAlgorithm {
-    type: "ed25519" | "ed448";
+    type: EdKeyType;
 }
+
+/** The WebCrypto name of each EdDSA key, from its Node name. */
+const edDsaKeyNames: Readonly<Record<EdKeyType, EdDsaKeyName>> = { ed25519: "Ed25519", ed448: "Ed448" };
+
+/** The length in bytes of an EdDSA signature (RFC 8032). */
+const edDsaSignatureLengths: Readonly<Record<EdDsaKeyName, number>> = { Ed25519: 64, Ed448: 114 };
 
 export type RsaModulusLength = 1024 | 2048 | 3072 | 4096;
 
 /** Which family a certificate key belongs to; the key usage of a certificate depends on it. */
 export type CertificateKeyType = "rsa" | "ec" | "ed";
 
-/** The WebCrypto name of the EdDSA key that `keyAlgorithm` asks for. */
-export function edDsaKeyNameOf(keyAlgorithm: EdPrivateKeyAlgorithm): EdDsaKeyName {
-    if (keyAlgorithm.type === "ed25519") {
-        return "Ed25519";
-    }
-    if (keyAlgorithm.type === "ed448") {
-        return "Ed448";
-    }
-    throw new Error(`Unsupported EdDSA key: ${JSON.stringify(keyAlgorithm)}`);
+/** True for the Node name of an EdDSA key: `ed25519` or `ed448`. */
+export function isEdKeyType(type: unknown): type is EdKeyType {
+    return type === "ed25519" || type === "ed448";
 }
 
 /** True for the name of an EdDSA algorithm: `Ed25519` or `Ed448`. */
 export function isEdDsaKeyName(name: unknown): name is EdDsaKeyName {
     return name === "Ed25519" || name === "Ed448";
+}
+
+/** True when `keyAlgorithm` asks for an EdDSA key: `{ type: "ed25519" }` or `{ type: "ed448" }`. */
+export function isEdPrivateKeyAlgorithm(keyAlgorithm: unknown): keyAlgorithm is EdPrivateKeyAlgorithm {
+    return isEdKeyType((keyAlgorithm as EdPrivateKeyAlgorithm | undefined)?.type);
+}
+
+/**
+ * The WebCrypto name of an EdDSA key, from either of its spellings: the
+ * Node one (`ed448`, as `KeyObject.asymmetricKeyType` gives it) or the
+ * WebCrypto one (`Ed448`).
+ */
+export function edDsaKeyNameOf(key: EdKeyType | EdDsaKeyName | EdPrivateKeyAlgorithm): EdDsaKeyName {
+    const name = typeof key === "object" ? key.type : key;
+    return isEdKeyType(name) ? edDsaKeyNames[name] : name;
+}
+
+/**
+ * The EdDSA key that a WebCrypto or `@peculiar/x509` algorithm names, or
+ * undefined for any other algorithm. `@peculiar/x509` names an Ed448 key
+ * `{ name: "EdDSA", namedCurve: "Ed448" }`, where WebCrypto in Node names
+ * it `{ name: "Ed448" }`: this is the one place that knows both.
+ */
+export function edDsaKeyNameOfAlgorithm(algorithm: { name: string; namedCurve?: string } | undefined): EdDsaKeyName | undefined {
+    const name = algorithm?.name === "EdDSA" ? algorithm.namedCurve : algorithm?.name;
+    return isEdDsaKeyName(name) ? name : undefined;
+}
+
+/**
+ * The length in bytes of the signature of an EdDSA key (RFC 8032): 64 for
+ * Ed25519, 114 for Ed448. It is the length of the signature of the OPC UA
+ * policies ECC_curve25519 and ECC_curve448. The key is named either way:
+ * `Ed448` or `ed448`.
+ */
+export function edDsaSignatureLength(key: EdDsaKeyName | EdKeyType): number {
+    const length = edDsaSignatureLengths[edDsaKeyNameOf(key)];
+    if (!length) {
+        throw new Error(`edDsaSignatureLength: unsupported EdDSA key ${key}`);
+    }
+    return length;
 }
 
 type WebCryptoCurveName = "P-256" | "P-384" | "P-521";
@@ -176,8 +219,7 @@ export function signingAlgorithmOfKey(key: CryptoKey): CaSignAlgorithm {
 
 /** The key family behind a WebCrypto algorithm. */
 export function keyTypeOfAlgorithm(algorithm: { name: string }): CertificateKeyType {
-    // "EdDSA" is the name that @peculiar/x509 gives an Ed448 key
-    if (isEdDsaKeyName(algorithm.name) || algorithm.name === "EdDSA") {
+    if (edDsaKeyNameOfAlgorithm(algorithm)) {
         return "ed";
     }
     return algorithm.name === "ECDSA" || algorithm.name === "ECDH" ? "ec" : "rsa";

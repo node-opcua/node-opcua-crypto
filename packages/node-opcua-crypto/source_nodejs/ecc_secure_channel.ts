@@ -43,7 +43,13 @@ import {
     verify as verifyWithNodeCrypto,
 } from "node:crypto";
 import type { EcdsaSignParams } from "../source/key_operations/ec_key_operations.js";
-import { type BrainpoolNamedCurve, type EcNamedCurve, ecdsaAlgorithmOfCurve } from "../source/x509/_key_algorithm.js";
+import {
+    type BrainpoolNamedCurve,
+    type EcNamedCurve,
+    ecdsaAlgorithmOfCurve,
+    edDsaSignatureLength,
+    isEdKeyType,
+} from "../source/x509/_key_algorithm.js";
 import { ecdsaSignatureLength } from "../source/x509/ca_signer.js";
 
 /**
@@ -72,6 +78,22 @@ const montgomeryPkcs8Prefix: Record<MontgomeryCurve, string> = {
 
 function isMontgomeryCurve(namedCurve: string): namedCurve is MontgomeryCurve {
     return namedCurve === "x25519" || namedCurve === "x448";
+}
+
+/**
+ * A private key on a curve of RFC 7748: a new random one, or the one whose
+ * bytes are `privateKey` (32 bytes for X25519, 56 for X448).
+ */
+function makeMontgomeryPrivateKey(namedCurve: MontgomeryCurve, privateKey?: Uint8Array): KeyObject {
+    if (!privateKey) {
+        return namedCurve === "x25519" ? generateKeyPairSync("x25519").privateKey : generateKeyPairSync("x448").privateKey;
+    }
+    const length = montgomeryKeyLength[namedCurve];
+    if (privateKey.length !== length) {
+        throw new Error(`EphemeralEcKey: a private key on ${namedCurve} has ${length} bytes, got ${privateKey.length}`);
+    }
+    const der = Buffer.concat([Buffer.from(montgomeryPkcs8Prefix[namedCurve], "hex"), privateKey]);
+    return createPrivateKey({ key: der, format: "der", type: "pkcs8" });
 }
 
 /** The public key of a curve of RFC 7748 in the form RFC 7748 gives it: its u coordinate, little-endian. */
@@ -125,26 +147,33 @@ export class EphemeralEcKey {
      * bytes, little-endian.
      */
     readonly publicKey: Buffer;
-    /** the key pair on a curve of Weierstrass form, through ECDH */
-    #ecdh: ECDH | null = null;
-    /** the private key on a curve of RFC 7748 */
-    #montgomeryKey: KeyObject | null = null;
+    /** the private half: an ECDH key pair on a curve of Weierstrass form, or a key on a curve of RFC 7748 */
+    readonly #agreement: { ecdh: ECDH } | { montgomeryKey: KeyObject };
     readonly #coordinateLength: number;
 
-    /** Makes a key pair on `namedCurve` with a new random private key. */
-    constructor(namedCurve: EphemeralKeyCurve) {
+    /**
+     * Makes a key pair on `namedCurve` with a new random private key.
+     * `privateKey` is for tests with known answers: prefer
+     * {@link EphemeralEcKey.fromPrivateKey}, which says so.
+     */
+    constructor(namedCurve: EphemeralKeyCurve, privateKey?: Uint8Array) {
         this.namedCurve = namedCurve;
         if (isMontgomeryCurve(namedCurve)) {
             this.#coordinateLength = montgomeryKeyLength[namedCurve];
-            const { privateKey, publicKey } = generateKeyPairSync(namedCurve as "x25519");
-            this.#montgomeryKey = privateKey;
-            this.publicKey = rawMontgomeryPublicKey(publicKey);
+            const montgomeryKey = makeMontgomeryPrivateKey(namedCurve, privateKey);
+            this.#agreement = { montgomeryKey };
+            this.publicKey = rawMontgomeryPublicKey(createPublicKey(montgomeryKey));
             return;
         }
         this.#coordinateLength = coordinateLength(namedCurve);
-        this.#ecdh = createECDH(namedCurve);
-        this.#ecdh.generateKeys();
-        this.publicKey = this.#ecdh.getPublicKey().subarray(1);
+        const ecdh = createECDH(namedCurve);
+        if (privateKey) {
+            ecdh.setPrivateKey(Buffer.from(privateKey));
+        } else {
+            ecdh.generateKeys();
+        }
+        this.#agreement = { ecdh };
+        this.publicKey = ecdh.getPublicKey().subarray(1);
     }
 
     /**
@@ -154,23 +183,10 @@ export class EphemeralEcKey {
      * on the wire takes `new EphemeralEcKey(namedCurve)`.
      */
     static fromPrivateKey(namedCurve: EphemeralKeyCurve, privateKey: Uint8Array): EphemeralEcKey {
-        const key = new EphemeralEcKey(namedCurve);
-        if (isMontgomeryCurve(namedCurve)) {
-            const length = montgomeryKeyLength[namedCurve];
-            if (!privateKey || privateKey.length !== length) {
-                throw new Error(
-                    `EphemeralEcKey: a private key on ${namedCurve} has ${length} bytes, got ${privateKey?.length ?? 0}`,
-                );
-            }
-            const der = Buffer.concat([Buffer.from(montgomeryPkcs8Prefix[namedCurve], "hex"), privateKey]);
-            key.#montgomeryKey = createPrivateKey({ key: der, format: "der", type: "pkcs8" });
-            (key as { publicKey: Buffer }).publicKey = rawMontgomeryPublicKey(createPublicKey(key.#montgomeryKey));
-            return key;
+        if (!privateKey) {
+            throw new Error("EphemeralEcKey.fromPrivateKey: a private key is required");
         }
-        const ecdh = key.#ecdh as ECDH;
-        ecdh.setPrivateKey(Buffer.from(privateKey));
-        (key as { publicKey: Buffer }).publicKey = ecdh.getPublicKey().subarray(1);
-        return key;
+        return new EphemeralEcKey(namedCurve, privateKey);
     }
 
     /**
@@ -185,10 +201,10 @@ export class EphemeralEcKey {
      * key of the peer is then a point of small order.
      */
     computeSharedSecret(peerPublicKey: Uint8Array): Buffer {
-        if (this.#montgomeryKey) {
-            return this.#computeMontgomerySharedSecret(peerPublicKey);
+        if ("montgomeryKey" in this.#agreement) {
+            return this.#computeMontgomerySharedSecret(this.#agreement.montgomeryKey, peerPublicKey);
         }
-        const ecdh = this.#ecdh as ECDH;
+        const ecdh = this.#agreement.ecdh;
         const expected = 2 * this.#coordinateLength;
         if (!peerPublicKey || peerPublicKey.length !== expected) {
             throw new Error(
@@ -210,7 +226,7 @@ export class EphemeralEcKey {
         return padded;
     }
 
-    #computeMontgomerySharedSecret(peerPublicKey: Uint8Array): Buffer {
+    #computeMontgomerySharedSecret(montgomeryKey: KeyObject, peerPublicKey: Uint8Array): Buffer {
         const length = this.#coordinateLength;
         if (!peerPublicKey || peerPublicKey.length !== length) {
             throw new Error(
@@ -224,7 +240,7 @@ export class EphemeralEcKey {
                 key: { kty: "OKP", crv, x: Buffer.from(peerPublicKey).toString("base64url") },
                 format: "jwk",
             });
-            secret = diffieHellman({ privateKey: this.#montgomeryKey as KeyObject, publicKey });
+            secret = diffieHellman({ privateKey: montgomeryKey, publicKey });
         } catch {
             throw new Error(`EphemeralEcKey: the public key of the peer is not a key of ${this.namedCurve}`);
         }
@@ -394,21 +410,7 @@ export function verifyEcdsaSignature(
     return verifyWithNodeCrypto(digest, data, { key, dsaEncoding: "ieee-p1363" }, signature);
 }
 
-/** The length in bytes of an EdDSA signature (RFC 8032): 64 for Ed25519, 114 for Ed448. */
-const edDsaSignatureLengths: Record<string, number> = { ed25519: 64, ed448: 114 };
-
-/**
- * The length in bytes of the signature of an EdDSA key (RFC 8032): 64 for
- * `Ed25519`, 114 for `Ed448`. It is the length of the signature of the
- * policies ECC_curve25519 and ECC_curve448.
- */
-export function edDsaSignatureLength(keyName: "Ed25519" | "Ed448"): number {
-    const length = edDsaSignatureLengths[keyName?.toLowerCase()];
-    if (!length) {
-        throw new Error(`edDsaSignatureLength: unsupported EdDSA key ${keyName}`);
-    }
-    return length;
-}
+export { edDsaSignatureLength } from "../source/x509/_key_algorithm.js";
 
 /**
  * True when `signature` is the EdDSA signature (RFC 8032, pure EdDSA, with
@@ -422,10 +424,10 @@ export function edDsaSignatureLength(keyName: "Ed25519" | "Ed448"): number {
  */
 export function verifyEdDsaSignature(data: Uint8Array, signature: Uint8Array, publicKey: KeyObject | string): boolean {
     const key = typeof publicKey === "string" || publicKey.type !== "public" ? createPublicKey(publicKey) : publicKey;
-    const expected = edDsaSignatureLengths[key.asymmetricKeyType ?? ""];
-    if (!expected) {
+    if (!isEdKeyType(key.asymmetricKeyType)) {
         throw new Error(`verifyEdDsaSignature: an Ed25519 or Ed448 key is required, got a "${key.asymmetricKeyType}" key`);
     }
+    const expected = edDsaSignatureLength(key.asymmetricKeyType);
     if (!signature || signature.length !== expected) {
         return false;
     }

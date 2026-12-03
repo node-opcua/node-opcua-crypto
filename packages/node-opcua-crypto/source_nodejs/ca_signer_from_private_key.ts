@@ -23,7 +23,7 @@
 
 import { createPrivateKey, createPublicKey, type KeyObject, sign as signWithNodeCrypto } from "node:crypto";
 import { type CaSignAlgorithm, type CaSigner, isKeyObject, type PrivateKey } from "../source/index.js";
-import { ecdsaAlgorithmOfCurve } from "../source/x509/_key_algorithm.js";
+import { ecdsaAlgorithmOfCurve, edDsaKeyNameOf } from "../source/x509/_key_algorithm.js";
 
 const nodeHashNames = { "SHA-256": "sha256", "SHA-384": "sha384", "SHA-512": "sha512" } as const;
 
@@ -59,10 +59,8 @@ export function caSignerFromPrivateKey(privateKey: PrivateKey | KeyObject): CaSi
             algorithm = ecdsaAlgorithmOfCurve(key.asymmetricKeyDetails?.namedCurve ?? "an unnamed curve");
             break;
         case "ed25519":
-            algorithm = { name: "Ed25519" };
-            break;
         case "ed448":
-            algorithm = { name: "Ed448" };
+            algorithm = { name: edDsaKeyNameOf(key.asymmetricKeyType) };
             break;
         default:
             throw new Error(`caSignerFromPrivateKey: "${key.asymmetricKeyType}" keys are not supported`);
