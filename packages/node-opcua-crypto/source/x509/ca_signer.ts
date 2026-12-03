@@ -22,7 +22,7 @@
 // ---------------------------------------------------------------------------------------------------------------------
 import { buildPublicKey } from "./_build_public_key.js";
 import { assertUsablePublicKey, getCrypto, x509 } from "./_crypto.js";
-import { signingAlgorithmOfKey } from "./_key_algorithm.js";
+import { type EdDsaKeyName, signingAlgorithmOfKey } from "./_key_algorithm.js";
 
 /**
  * The signing algorithm a {@link CaSigner} operates under. This travels with
@@ -46,7 +46,13 @@ export type CaSignAlgorithm =
            */
           namedCurve: EcdsaCurveName;
           hash: { name: "SHA-256" | "SHA-384" | "SHA-512" };
-      };
+      }
+    /**
+     * EdDSA (RFC 8032), with a key on the curve of its name: it has no hash
+     * to choose, and its signature is the bytes of RFC 8032 (64 bytes for
+     * Ed25519, 114 for Ed448), with no conversion to do.
+     */
+    | { name: EdDsaKeyName };
 
 /**
  * The curves an ECDSA {@link CaSigner} can declare: the NIST curves under
@@ -327,10 +333,79 @@ export interface WebCryptoFromSigner {
 }
 
 /**
+ * The signing algorithm in the form `@peculiar/x509` reads it. It names an
+ * Ed448 key `{ name: "EdDSA", namedCurve: "Ed448" }`, where WebCrypto in
+ * Node names it `{ name: "Ed448" }`; every other algorithm has one form.
+ */
+export function toX509SigningAlgorithm<T extends { name: string }>(algorithm: T): T | { name: "EdDSA"; namedCurve: "Ed448" } {
+    return algorithm?.name === "Ed448" ? { name: "EdDSA", namedCurve: "Ed448" } : algorithm;
+}
+
+/** The algorithm in the form WebCrypto in Node reads it: the reverse of {@link toX509SigningAlgorithm}. */
+function toWebCryptoAlgorithm(algorithm: AlgorithmIdentifier): AlgorithmIdentifier {
+    const named = algorithm as { name?: string; namedCurve?: string };
+    if (typeof named === "object" && named?.name === "EdDSA" && named.namedCurve === "Ed448") {
+        return { name: "Ed448" };
+    }
+    return algorithm;
+}
+
+/** The name of the key of an x509 public key, with Ed448 under its WebCrypto name. */
+function keyNameOf(publicKey: x509.PublicKey): string {
+    const algorithm = publicKey.algorithm as { name: string; namedCurve?: string };
+    return algorithm.name === "EdDSA" && algorithm.namedCurve ? algorithm.namedCurve : algorithm.name;
+}
+
+/**
+ * A crypto whose `subtle` takes an Ed448 algorithm in the form of
+ * `@peculiar/x509` as well, for the generators that pass it on as they got it.
+ */
+function withX509AlgorithmNames(crypto: Crypto): Crypto {
+    const subtle = new Proxy(crypto.subtle, {
+        get(target, prop, receiver) {
+            const value = Reflect.get(target, prop, receiver);
+            if (typeof value !== "function") {
+                return value;
+            }
+            if (prop === "sign" || prop === "verify") {
+                return (algorithm: AlgorithmIdentifier, ...rest: unknown[]) =>
+                    (value as (...args: unknown[]) => unknown).call(target, toWebCryptoAlgorithm(algorithm), ...rest);
+            }
+            if (prop === "importKey") {
+                return (format: unknown, keyData: unknown, algorithm: AlgorithmIdentifier, ...rest: unknown[]) =>
+                    (value as (...args: unknown[]) => unknown).call(
+                        target,
+                        format,
+                        keyData,
+                        toWebCryptoAlgorithm(algorithm),
+                        ...rest,
+                    );
+            }
+            return value.bind(target);
+        },
+    });
+    return new Proxy(crypto, {
+        get(target, prop, receiver) {
+            if (prop === "subtle") {
+                return subtle;
+            }
+            const value = Reflect.get(target, prop, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+        },
+    });
+}
+
+/**
  * Refuses a signer that declares one curve while its public key is on
  * another: every signature it produced would be cut at the wrong size.
  */
 function assertDeclaredCurveIsTheKeyCurve(algorithm: CaSignAlgorithm, publicKey: x509.PublicKey): void {
+    if (algorithm.name === "Ed25519" || algorithm.name === "Ed448") {
+        if (keyNameOf(publicKey) !== algorithm.name) {
+            throw new Error(`the signer declares an ${algorithm.name} key, but its public key is a ${keyNameOf(publicKey)} key`);
+        }
+        return;
+    }
     if (algorithm.name !== "ECDSA") {
         return;
     }
@@ -377,7 +452,8 @@ export async function webCryptoFromSigner(
     const privateKeyHandle = {
         type: "private",
         extractable: false,
-        algorithm: signer.algorithm,
+        // @peculiar/x509 reads the algorithm of the key over the one it is given: in its own form
+        algorithm: toX509SigningAlgorithm(signer.algorithm),
         usages: ["sign"],
     } as CryptoKey;
 
@@ -441,6 +517,20 @@ export function isCaSigner(value: CryptoKey | CaSigner): value is CaSigner {
     );
 }
 
+/**
+ * True for a raw Ed448 key. `@peculiar/x509` reads the algorithm of a key
+ * over the signing algorithm it is given, and it knows Ed448 under another
+ * name than WebCrypto in Node: such a key goes through a signer, whose
+ * handle carries the name that the library reads.
+ */
+function isEd448Key(key: CryptoKey | CaSigner): key is CryptoKey {
+    return !isCaSigner(key) && (key as CryptoKey)?.algorithm?.name === "Ed448";
+}
+
+async function ed448Signer(key: CryptoKey, baseCrypto: Pick<Crypto, "subtle" | "getRandomValues">): Promise<CaSigner> {
+    return new LocalPrivateKeySigner({ privateKey: key, publicKey: await buildPublicKey(key) }, { name: "Ed448" }, baseCrypto);
+}
+
 /** The `crypto`/`signingKey` pair a `@peculiar/x509` generator needs, resolved from either a raw key or a {@link CaSigner}. */
 export interface ResolvedCaSigningKey {
     crypto: Crypto;
@@ -459,11 +549,12 @@ export async function resolveCaSigningKey(
     signingKey: CryptoKey | CaSigner,
     baseCrypto: Pick<Crypto, "subtle" | "getRandomValues"> = getCrypto() as unknown as Crypto,
 ): Promise<ResolvedCaSigningKey> {
-    if (isCaSigner(signingKey)) {
-        const adapted = await webCryptoFromSigner(signingKey, baseCrypto);
-        return { crypto: adapted.crypto, signingKey: adapted.privateKeyHandle };
+    if (isCaSigner(signingKey) || isEd448Key(signingKey)) {
+        const signer = isCaSigner(signingKey) ? signingKey : await ed448Signer(signingKey, baseCrypto);
+        const adapted = await webCryptoFromSigner(signer, baseCrypto);
+        return { crypto: withX509AlgorithmNames(adapted.crypto), signingKey: adapted.privateKeyHandle };
     }
-    return { crypto: baseCrypto as Crypto, signingKey };
+    return { crypto: withX509AlgorithmNames(baseCrypto as Crypto), signingKey };
 }
 
 /**
@@ -492,17 +583,18 @@ export async function resolveCaKeyPair(
     key: CryptoKey | CaSigner,
     baseCrypto: Pick<Crypto, "subtle" | "getRandomValues"> = getCrypto() as unknown as Crypto,
 ): Promise<ResolvedCaKeyPair> {
-    if (isCaSigner(key)) {
-        const adapted = await webCryptoFromSigner(key, baseCrypto);
+    if (isCaSigner(key) || isEd448Key(key)) {
+        const signer = isCaSigner(key) ? key : await ed448Signer(key, baseCrypto);
+        const adapted = await webCryptoFromSigner(signer, baseCrypto);
         return {
-            crypto: adapted.crypto,
+            crypto: withX509AlgorithmNames(adapted.crypto),
             keys: { privateKey: adapted.privateKeyHandle, publicKey: adapted.publicKey },
-            signingAlgorithm: key.algorithm,
+            signingAlgorithm: toX509SigningAlgorithm(signer.algorithm) as CaSignAlgorithm,
         };
     }
     return {
-        crypto: baseCrypto as Crypto,
+        crypto: withX509AlgorithmNames(baseCrypto as Crypto),
         keys: { privateKey: key, publicKey: await buildPublicKey(key) },
-        signingAlgorithm: signingAlgorithmOfKey(key),
+        signingAlgorithm: toX509SigningAlgorithm(signingAlgorithmOfKey(key)) as CaSignAlgorithm,
     };
 }

@@ -23,7 +23,13 @@
 
 import { generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
-import { type AnyCurvePrivateKeyAlgorithm, generateKeyPair, privateKeyToPEM, type RsaModulusLength } from "../source/index.js";
+import {
+    type AnyCurvePrivateKeyAlgorithm,
+    type EdPrivateKeyAlgorithm,
+    generateKeyPair,
+    privateKeyToPEM,
+    type RsaModulusLength,
+} from "../source/index.js";
 import { isSupportedCurve } from "../source/x509/_key_algorithm.js";
 import { restrictPrivateKeyFilePermissions } from "./permissions.js";
 
@@ -38,14 +44,29 @@ export interface GeneratePrivateKeyFileOptions {
  *
  * A number asks for an RSA key of that length in bits;
  * `{ type: "ec", namedCurve: "prime256v1" }` asks for an elliptic curve key,
- * on a NIST curve or on a brainpool one.
+ * on a NIST curve or on a brainpool one; `{ type: "ed25519" }` or
+ * `{ type: "ed448" }` asks for an EdDSA key (RFC 8032).
  */
 export async function generatePrivateKeyFile(
     privateKeyFilename: string,
-    keyAlgorithm: RsaModulusLength | AnyCurvePrivateKeyAlgorithm,
+    keyAlgorithm: RsaModulusLength | AnyCurvePrivateKeyAlgorithm | EdPrivateKeyAlgorithm,
     options: GeneratePrivateKeyFileOptions = {},
 ) {
     const { passphrase } = options;
+    if (typeof keyAlgorithm !== "number" && (keyAlgorithm?.type === "ed25519" || keyAlgorithm?.type === "ed448")) {
+        // through node:crypto: WebCrypto has Ed448 as an experimental feature only
+        const passphraseOfKey = Buffer.isBuffer(passphrase) ? passphrase.toString("utf-8") : passphrase;
+        const { privateKey } = generateKeyPairSync(keyAlgorithm.type as "ed25519", {
+            privateKeyEncoding:
+                passphraseOfKey !== undefined
+                    ? { type: "pkcs8", format: "pem", cipher: "aes-256-cbc", passphrase: passphraseOfKey }
+                    : { type: "pkcs8", format: "pem" },
+            publicKeyEncoding: { type: "spki", format: "pem" },
+        });
+        await fs.promises.writeFile(privateKeyFilename, privateKey, { encoding: "utf-8", mode: 0o600 });
+        await restrictPrivateKeyFilePermissions(privateKeyFilename);
+        return;
+    }
     if (typeof keyAlgorithm !== "number") {
         // node:crypto and not WebCrypto, which does not know the brainpool
         // curves; one path for every curve, with or without a passphrase

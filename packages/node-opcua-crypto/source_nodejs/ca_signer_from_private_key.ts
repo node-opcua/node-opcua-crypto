@@ -34,7 +34,8 @@ const nodeHashNames = { "SHA-256": "sha256", "SHA-384": "sha384", "SHA-512": "sh
  *
  * The signer reads everything from the key: an RSA key signs with
  * RSASSA-PKCS1-v1_5 and SHA-256, an elliptic curve key with ECDSA and the
- * hash of its curve (SHA-256, SHA-384 or SHA-512). It is the way to make a
+ * hash of its curve (SHA-256, SHA-384 or SHA-512), an Ed25519 or Ed448 key
+ * with EdDSA (RFC 8032). It is the way to make a
  * certificate signing request, a self-signed certificate, a certificate or
  * a CRL with a key on a brainpool curve, which WebCrypto cannot hold, and
  * with any key read from disk without converting it first.
@@ -57,10 +58,17 @@ export function caSignerFromPrivateKey(privateKey: PrivateKey | KeyObject): CaSi
             // throws for a curve outside the NIST and brainpool ones
             algorithm = ecdsaAlgorithmOfCurve(key.asymmetricKeyDetails?.namedCurve ?? "an unnamed curve");
             break;
+        case "ed25519":
+            algorithm = { name: "Ed25519" };
+            break;
+        case "ed448":
+            algorithm = { name: "Ed448" };
+            break;
         default:
             throw new Error(`caSignerFromPrivateKey: "${key.asymmetricKeyType}" keys are not supported`);
     }
-    const hash = nodeHashNames[algorithm.hash.name];
+    // EdDSA hashes inside its own algorithm: node:crypto takes no hash for it
+    const hash = "hash" in algorithm ? nodeHashNames[algorithm.hash.name] : null;
 
     return {
         algorithm,
@@ -69,7 +77,7 @@ export function caSignerFromPrivateKey(privateKey: PrivateKey | KeyObject): CaSi
             return new Uint8Array(spki).slice().buffer;
         },
         async sign(tbs: Uint8Array): Promise<ArrayBuffer> {
-            // r || s for ECDSA, as a CaSigner must return it; ignored for RSA
+            // r || s for ECDSA, as a CaSigner must return it; ignored for RSA and EdDSA
             const signature = signWithNodeCrypto(hash, tbs, { key, dsaEncoding: "ieee-p1363" });
             // copied so the result is a plain ArrayBuffer, not a view into Buffer pool memory
             return new Uint8Array(signature).slice().buffer;

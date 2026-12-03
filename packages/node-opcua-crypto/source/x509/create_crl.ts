@@ -24,7 +24,7 @@ import type { PublicKeyType, X509CrlReason } from "@peculiar/x509";
 import { ensurePemTrailingNewline, getCrypto, x509 } from "./_crypto.js";
 import { buildAuthorityKeyIdentifierFromIssuer, buildCrlNumberExtension } from "./build_ca_extensions.js";
 import type { CaSignAlgorithm } from "./ca_signer.js";
-import { type CaSigner, resolveCaSigningKey } from "./ca_signer.js";
+import { type CaSigner, resolveCaSigningKey, toX509SigningAlgorithm } from "./ca_signer.js";
 
 export interface CreateCrlEntryOptions {
     /** Hexadecimal serial number of the revoked certificate. */
@@ -76,7 +76,7 @@ export async function createCrl(options: CreateCrlOptions): Promise<{ crl: strin
             issuer: options.issuerName,
             thisUpdate,
             nextUpdate,
-            signingAlgorithm: options.signingAlgorithm,
+            signingAlgorithm: toX509SigningAlgorithm(options.signingAlgorithm),
             signingKey,
             extensions,
             entries: options.entries.map((entry) => ({

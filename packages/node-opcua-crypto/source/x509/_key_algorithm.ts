@@ -55,10 +55,38 @@ export interface AnyCurvePrivateKeyAlgorithm {
     namedCurve: EcNamedCurve | BrainpoolNamedCurve;
 }
 
+/**
+ * The two Edwards curves of EdDSA (RFC 8032), under the names that Node and
+ * WebCrypto give them: the keys of the OPC UA policies ECC_curve25519 and
+ * ECC_curve448.
+ */
+export type EdDsaKeyName = "Ed25519" | "Ed448";
+
+/** Asks for an EdDSA key (RFC 8032) where a number asks for an RSA key of that size. */
+export interface EdPrivateKeyAlgorithm {
+    type: "ed25519" | "ed448";
+}
+
 export type RsaModulusLength = 1024 | 2048 | 3072 | 4096;
 
 /** Which family a certificate key belongs to; the key usage of a certificate depends on it. */
-export type CertificateKeyType = "rsa" | "ec";
+export type CertificateKeyType = "rsa" | "ec" | "ed";
+
+/** The WebCrypto name of the EdDSA key that `keyAlgorithm` asks for. */
+export function edDsaKeyNameOf(keyAlgorithm: EdPrivateKeyAlgorithm): EdDsaKeyName {
+    if (keyAlgorithm.type === "ed25519") {
+        return "Ed25519";
+    }
+    if (keyAlgorithm.type === "ed448") {
+        return "Ed448";
+    }
+    throw new Error(`Unsupported EdDSA key: ${JSON.stringify(keyAlgorithm)}`);
+}
+
+/** True for the name of an EdDSA algorithm: `Ed25519` or `Ed448`. */
+export function isEdDsaKeyName(name: unknown): name is EdDsaKeyName {
+    return name === "Ed25519" || name === "Ed448";
+}
 
 type WebCryptoCurveName = "P-256" | "P-384" | "P-521";
 
@@ -131,6 +159,10 @@ export function toWebCryptoCurveName(namedCurve: string): WebCryptoCurveName {
  * elliptic curve key signs with ECDSA and the hash of its curve.
  */
 export function signingAlgorithmOfKey(key: CryptoKey): CaSignAlgorithm {
+    // an EdDSA key signs with its own algorithm, with no choice of hash (RFC 8410)
+    if (isEdDsaKeyName(key.algorithm.name)) {
+        return { name: key.algorithm.name };
+    }
     if (key.algorithm.name !== "ECDSA") {
         return { name: "RSASSA-PKCS1-v1_5", hash: { name: "SHA-256" } };
     }
@@ -144,6 +176,10 @@ export function signingAlgorithmOfKey(key: CryptoKey): CaSignAlgorithm {
 
 /** The key family behind a WebCrypto algorithm. */
 export function keyTypeOfAlgorithm(algorithm: { name: string }): CertificateKeyType {
+    // "EdDSA" is the name that @peculiar/x509 gives an Ed448 key
+    if (isEdDsaKeyName(algorithm.name) || algorithm.name === "EdDSA") {
+        return "ed";
+    }
     return algorithm.name === "ECDSA" || algorithm.name === "ECDH" ? "ec" : "rsa";
 }
 
@@ -164,6 +200,7 @@ export function readPkcs8KeyAlgorithm(privDer: ArrayBuffer | Uint8Array): { algo
         const parts = readStruct(buffer, blocks[1]);
         const algorithm = readObjectIdentifier(buffer, parts[0]).name;
         if (algorithm !== "ecPublicKey" || parts[1]?.tag !== TagType.OBJECT_IDENTIFIER) {
+            // an EdDSA key names its curve in its algorithm: "Ed25519" or "Ed448"
             return { algorithm };
         }
         return { algorithm, namedCurve: readObjectIdentifier(buffer, parts[1]).name };
