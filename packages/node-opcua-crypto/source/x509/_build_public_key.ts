@@ -21,7 +21,7 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // ---------------------------------------------------------------------------------------------------------------------
 import { getCrypto } from "./_crypto.js";
-import { isEdDsaKeyName } from "./_key_algorithm.js";
+import { edDsaKeyNameOfAlgorithm } from "./_key_algorithm.js";
 
 // https://stackoverflow.com/questions/56807959/generate-public-key-from-private-key-using-webcrypto-api
 export async function buildPublicKey(privateKey: CryptoKey): Promise<CryptoKey> {
@@ -30,12 +30,11 @@ export async function buildPublicKey(privateKey: CryptoKey): Promise<CryptoKey> 
     // export private key to JWK
     const jwk = await crypto.subtle.exportKey("jwk", privateKey);
 
-    if (isEdDsaKeyName(privateKey.algorithm.name)) {
-        // the public half of an EdDSA key is its x, and nothing of the private d
+    if (edDsaKeyNameOfAlgorithm(privateKey.algorithm)) {
+        // the public half of an EdDSA key is its x, and nothing of the private d;
+        // imported under the algorithm of the key, in whichever form it names Ed448
         const { kty, crv, x } = jwk;
-        const edPublicKey = await crypto.subtle.importKey("jwk", { kty, crv, x }, { name: privateKey.algorithm.name }, true, [
-            "verify",
-        ]);
+        const edPublicKey = await crypto.subtle.importKey("jwk", { kty, crv, x }, privateKey.algorithm, true, ["verify"]);
         return edPublicKey as unknown as CryptoKey;
     }
 

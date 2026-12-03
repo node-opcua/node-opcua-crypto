@@ -7,6 +7,7 @@
 // This  project is licensed under the terms of the MIT license.
 // ---------------------------------------------------------------------------------------------------------------------
 
+import { execFileSync } from "node:child_process";
 // What the OPC UA policies ECC_curve25519 and ECC_curve448 need: an ephemeral key on X25519 or X448 (RFC 7748), the
 // check of an EdDSA signature (RFC 8032), and Ed25519 and Ed448 keys with their certificates (RFC 8410). The key
 // agreement and the signature are checked against the known answers of RFC 7748 and RFC 8032.
@@ -17,9 +18,11 @@ import path from "node:path";
 import {
     CertificatePurpose,
     caSignerFromPrivateKey,
+    certificateMatchesPrivateKey,
     convertPEMtoDER,
     createCertificateFromCsr,
     createCertificateSigningRequest,
+    createCrl,
     createSelfSignedCertificate,
     derToPrivateKey,
     EphemeralEcKey,
@@ -30,7 +33,12 @@ import {
     generatePrivateKey,
     generatePrivateKeyFile,
     LocalPrivateKeySigner,
+    type PrivateKey,
     privateKeyToPEM,
+    publicKeyAndPrivateKeyMatches,
+    verifyCertificateChain,
+    verifyCertificateRevocationListSignature,
+    verifyCertificateSignature,
     verifyEdDsaSignature,
     x509,
 } from "node-opcua-crypto";
@@ -288,4 +296,87 @@ describe("Ed25519 and Ed448 keys and their certificates (RFC 8410)", () => {
             }
         });
     }
+});
+
+describe("an EdDSA certificate authority, checked by this package", { timeout: 60000 }, () => {
+    for (const type of ["ed25519", "ed448"] as const) {
+        it(`${type}: its certificates and CRLs verify, and its certificate matches its key`, async () => {
+            const caKey = nodeCrypto.generateKeyPairSync(type as "ed25519").privateKey;
+            const ca = caSignerFromPrivateKey(caKey);
+            const { cert: caCert } = await createSelfSignedCertificate({
+                privateKey: ca,
+                subject: "CN=EdCA",
+                purpose: CertificatePurpose.ForCertificateAuthority,
+            });
+            const leaf = caSignerFromPrivateKey(nodeCrypto.generateKeyPairSync(type as "ed25519").privateKey);
+            const { csr } = await createCertificateSigningRequest({
+                privateKey: leaf,
+                subject: "CN=EdLeaf",
+                purpose: CertificatePurpose.ForApplication,
+            });
+            const issuerPublicKey = new x509.PublicKey(await ca.getPublicKey());
+            const { cert } = await createCertificateFromCsr({
+                csr,
+                issuerName: "CN=EdCA",
+                issuerPublicKey,
+                signingKey: ca,
+                signingAlgorithm: ca.algorithm,
+                purpose: CertificatePurpose.ForApplication,
+                applicationUri: "urn:test:ed-leaf",
+            });
+            const { crl } = await createCrl({
+                issuerName: "CN=EdCA",
+                issuerPublicKey,
+                signingKey: ca,
+                signingAlgorithm: ca.algorithm,
+                crlNumber: 1,
+                entries: [{ serialNumber: "01" }],
+            });
+            const caDer = convertPEMtoDER(caCert);
+            const leafDer = convertPEMtoDER(cert);
+            expect(verifyCertificateSignature(caDer, caDer)).toBe(true);
+            expect(verifyCertificateSignature(leafDer, caDer)).toBe(true);
+            expect(verifyCertificateSignature(leafDer, leafDer)).toBe(false);
+            expect(verifyCertificateRevocationListSignature(convertPEMtoDER(crl), caDer)).toBe(true);
+            expect((await verifyCertificateChain([leafDer, caDer])).status).toBe("Good");
+
+            const caPrivateKey = { hidden: caKey } as unknown as PrivateKey;
+            expect(publicKeyAndPrivateKeyMatches(caDer, caPrivateKey)).toBe(true);
+            expect(certificateMatchesPrivateKey(caDer, caPrivateKey)).toBe(true);
+            expect(publicKeyAndPrivateKeyMatches(leafDer, caPrivateKey)).toBe(false);
+            expect(certificateMatchesPrivateKey(leafDer, caPrivateKey)).toBe(false);
+        });
+    }
+
+    it("an Ed448 signer makes a certificate without the experimental warning of WebCrypto", () => {
+        const script = `
+            import nodeCrypto from "node:crypto";
+            import { CertificatePurpose, caSignerFromPrivateKey, createSelfSignedCertificate } from "node-opcua-crypto";
+            const signer = caSignerFromPrivateKey(nodeCrypto.generateKeyPairSync("ed448").privateKey);
+            await createSelfSignedCertificate({ privateKey: signer, subject: "CN=x", purpose: CertificatePurpose.ForApplication });
+            process.stdout.write("made");
+        `;
+        const stderrFile = path.join(os.tmpdir(), `ed448-warning-${process.pid}.txt`);
+        const stderr = fs.openSync(stderrFile, "w");
+        try {
+            const stdout = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+                cwd: __dirname,
+                stdio: ["ignore", "pipe", stderr],
+            }).toString();
+            expect(stdout).toBe("made");
+            expect(fs.readFileSync(stderrFile, "utf-8")).not.toMatch(/Ed448 Web Crypto API algorithm is an experimental feature/);
+        } finally {
+            fs.closeSync(stderr);
+            fs.rmSync(stderrFile, { force: true });
+        }
+    });
+
+    it("refuses an X25519 or X448 private key by its name", async () => {
+        for (const type of ["x25519", "x448"] as const) {
+            const der = nodeCrypto.generateKeyPairSync(type as "x25519").privateKey.export({ type: "pkcs8", format: "der" });
+            await expect(derToPrivateKey(new Uint8Array(der).slice().buffer)).rejects.toThrow(
+                new RegExp(`"${type.toUpperCase()}" keys are for key agreement only`),
+            );
+        }
+    });
 });

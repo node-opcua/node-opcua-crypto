@@ -26,7 +26,7 @@
 // (in this case SHA-384). In order to do that, we need to extract just the body of
 // the signed certificate. Which, in our case, is everything but the signature.
 // The start of the body is always the first digit of the second line of the following command:
-import { createVerify } from "node:crypto";
+import * as nodeCrypto from "node:crypto";
 import { readAlgorithmIdentifier, readSignatureValueBin, readStruct, readTag } from "./asn1.js";
 import type { Certificate } from "./common.js";
 import { exploreCertificate, split_der } from "./crypto_explore_certificate.js";
@@ -43,6 +43,12 @@ const ECDSA_SIGNATURE_DIGESTS: Record<string, string> = {
     "1.2.840.10045.4.3.3": "sha384",
     "1.2.840.10045.4.3.4": "sha512",
 };
+
+/**
+ * The EdDSA signature algorithms (RFC 8410), by name and by OID. EdDSA hashes
+ * inside its own algorithm: there is no digest to give.
+ */
+const EDDSA_SIGNATURE_ALGORITHMS = new Set(["Ed25519", "Ed448", "1.3.101.112", "1.3.101.113"]);
 
 /**
  * The digest to verify a signature under, given its algorithm.
@@ -78,7 +84,10 @@ export function verifyCertificateOrClrSignature(certificateOrCrl: Buffer, parent
     const p = split_der(parentCertificate)[0];
     //xx    const publicKey = extractPublicKeyFromCertificateSync(p);
     const certPem = toPem(p, "CERTIFICATE");
-    const verify = createVerify(digestForSignatureAlgorithm(signatureAlgorithm.identifier));
+    if (EDDSA_SIGNATURE_ALGORITHMS.has(signatureAlgorithm.identifier)) {
+        return nodeCrypto.verify(null, bufferToBeSigned, certPem, signatureValue);
+    }
+    const verify = nodeCrypto.createVerify(digestForSignatureAlgorithm(signatureAlgorithm.identifier));
     verify.update(bufferToBeSigned);
     verify.end();
     return verify.verify(certPem, signatureValue);

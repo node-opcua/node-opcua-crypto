@@ -105,6 +105,12 @@ function rawMontgomeryPublicKey(key: KeyObject): Buffer {
     return Buffer.from(x, "base64url");
 }
 
+/**
+ * The private key that {@link EphemeralEcKey.fromPrivateKey} hands to the
+ * constructor, so that the constructor itself only ever makes a random key.
+ */
+let givenPrivateKey: Uint8Array | undefined;
+
 /** The length in bytes of one coordinate of a point of the curve. Throws for a curve that is not supported. */
 function coordinateLength(namedCurve: string): number {
     return ecdsaSignatureLength(ecdsaAlgorithmOfCurve(namedCurve).namedCurve) / 2;
@@ -151,12 +157,11 @@ export class EphemeralEcKey {
     readonly #agreement: { ecdh: ECDH } | { montgomeryKey: KeyObject };
     readonly #coordinateLength: number;
 
-    /**
-     * Makes a key pair on `namedCurve` with a new random private key.
-     * `privateKey` is for tests with known answers: prefer
-     * {@link EphemeralEcKey.fromPrivateKey}, which says so.
-     */
-    constructor(namedCurve: EphemeralKeyCurve, privateKey?: Uint8Array) {
+    /** Makes a key pair on `namedCurve` with a new random private key. */
+    constructor(namedCurve: EphemeralKeyCurve) {
+        // set by fromPrivateKey only, for the one construction it makes
+        const privateKey = givenPrivateKey;
+        givenPrivateKey = undefined;
         this.namedCurve = namedCurve;
         if (isMontgomeryCurve(namedCurve)) {
             this.#coordinateLength = montgomeryKeyLength[namedCurve];
@@ -186,7 +191,12 @@ export class EphemeralEcKey {
         if (!privateKey) {
             throw new Error("EphemeralEcKey.fromPrivateKey: a private key is required");
         }
-        return new EphemeralEcKey(namedCurve, privateKey);
+        givenPrivateKey = privateKey;
+        try {
+            return new EphemeralEcKey(namedCurve);
+        } finally {
+            givenPrivateKey = undefined;
+        }
     }
 
     /**
@@ -409,8 +419,6 @@ export function verifyEcdsaSignature(
     }
     return verifyWithNodeCrypto(digest, data, { key, dsaEncoding: "ieee-p1363" }, signature);
 }
-
-export { edDsaSignatureLength } from "../source/x509/_key_algorithm.js";
 
 /**
  * True when `signature` is the EdDSA signature (RFC 8032, pure EdDSA, with

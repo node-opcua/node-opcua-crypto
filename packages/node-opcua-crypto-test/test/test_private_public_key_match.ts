@@ -21,12 +21,14 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // ---------------------------------------------------------------------------------------------------------------------
 
+import { generateKeyPairSync } from "node:crypto";
 import path from "node:path";
 import {
     certificateMatchesPrivateKey,
     exploreCertificate,
     explorePrivateKey,
     getPrivateKeyType,
+    type PrivateKey,
     publicKeyAndPrivateKeyMatches,
     readCertificate,
     readPrivateKey,
@@ -119,11 +121,15 @@ describe("Checking that an elliptic curve certificate and private key match", ()
         expect(certificateMatchesPrivateKey(ecCertificate, ed25519Key)).toEqual(false);
     });
 
-    it("throws when the certificate and the key share a type it cannot prove", () => {
+    it("proves an Ed25519 certificate and key, and answers false for a key that is not the certificate's", () => {
+        // the two fixtures are not a pair; a matching pair is checked with the EdDSA certificate authority tests
         const ed25519Key = readPrivateKey(fixture("ed25519_key.pem"));
         const ed25519Certificate = readCertificate(fixture("ed25519_cert.pem"));
-        expect(() => publicKeyAndPrivateKeyMatches(ed25519Certificate, ed25519Key)).toThrow(/"ed25519" keys are not supported/);
-        expect(() => certificateMatchesPrivateKey(ed25519Certificate, ed25519Key)).toThrow(/"ed25519" keys are not supported/);
+        expect(publicKeyAndPrivateKeyMatches(ed25519Certificate, ed25519Key)).toEqual(false);
+        expect(certificateMatchesPrivateKey(ed25519Certificate, ed25519Key)).toEqual(false);
+        const otherKey = { hidden: generateKeyPairSync("ed25519").privateKey } as unknown as PrivateKey;
+        expect(publicKeyAndPrivateKeyMatches(ed25519Certificate, otherKey)).toEqual(false);
+        expect(certificateMatchesPrivateKey(ed25519Certificate, otherKey)).toEqual(false);
     });
 
     it("tells the type of a private key", () => {

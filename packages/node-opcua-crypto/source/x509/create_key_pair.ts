@@ -113,6 +113,10 @@ export async function derToPrivateKey(privDer: ArrayBuffer): Promise<CryptoKey> 
     if (isEdDsaKeyName(keyAlgorithm?.algorithm)) {
         return (await crypto.subtle.importKey("pkcs8", privDer, { name: keyAlgorithm.algorithm }, true, ["sign"])) as CryptoKey;
     }
+    if (keyAlgorithm?.algorithm === "X25519" || keyAlgorithm?.algorithm === "X448") {
+        // RFC 8410: such a key agrees on a key, and cannot sign; it is not an RSA key either
+        throw new Error(`derToPrivateKey: "${keyAlgorithm.algorithm}" keys are for key agreement only, and cannot be used here`);
+    }
     if (keyAlgorithm?.algorithm === "ecPublicKey") {
         if (!keyAlgorithm.namedCurve) {
             throw new Error("derToPrivateKey: the elliptic curve key does not name its curve");
