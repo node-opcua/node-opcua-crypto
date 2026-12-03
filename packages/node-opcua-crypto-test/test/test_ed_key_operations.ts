@@ -49,6 +49,7 @@ const spkiOf = (key: nodeCrypto.KeyObject) => key.export({ type: "spki", format:
 /** What a remote provider offers: the asynchronous methods, and nothing to reach the key with. */
 function asRemote(ops: IEdKeyOperations): IEdKeyOperations {
     return {
+        keyType: "Ed",
         sign: (data) => ops.sign(data),
         getKeyMetadata: () => ops.getKeyMetadata(),
         getPublicKey: () => (ops.getPublicKey as () => Promise<ArrayBuffer>)(),
@@ -140,7 +141,7 @@ describe("a signer over opaque EdDSA key operations", { timeout: 60000 }, () => 
         expect(() => caSignerFromEdKeyOperations(ops, wrongLength)).toThrow(/114 bytes are expected/);
         const wrongName = { keyType: "Ed", keyName: "X448", signatureLength: 56 } as unknown as EdKeyMetadata;
         expect(() => caSignerFromEdKeyOperations(ops, wrongName)).toThrow(/must describe an "Ed25519" or an "Ed448" key/);
-        const noPublicKey: IEdKeyOperations = { sign: ops.sign, getKeyMetadata: ops.getKeyMetadata };
+        const noPublicKey: IEdKeyOperations = { keyType: "Ed", sign: ops.sign, getKeyMetadata: ops.getKeyMetadata };
         const metadata = await ops.getKeyMetadata();
         expect(() => caSignerFromEdKeyOperations(noPublicKey, metadata)).toThrow(/requires .* getPublicKey/);
     });

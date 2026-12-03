@@ -21,9 +21,10 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // ---------------------------------------------------------------------------------------------------------------------
 
-import { createPrivateKey, createPublicKey, type KeyObject, sign as signWithNodeCrypto } from "node:crypto";
-import { type EdKeyMetadata, type IEdKeyOperations, isKeyObject, type PrivateKey } from "../source/index.js";
+import { type KeyObject, sign as signWithNodeCrypto } from "node:crypto";
+import type { EdKeyMetadata, IEdKeyOperations, PrivateKey } from "../source/index.js";
 import { edDsaKeyNameOf, edDsaSignatureLength, isEdKeyType } from "../source/x509/_key_algorithm.js";
+import { privateKeyObjectOf, spkiOfPrivateKey } from "./_private_key_object.js";
 
 /**
  * {@link IEdKeyOperations} over an Ed25519 or Ed448 private key that
@@ -32,15 +33,12 @@ import { edDsaKeyNameOf, edDsaSignatureLength, isEdKeyType } from "../source/x50
  * synchronous fast path.
  */
 export class LocalEdKeyOperations implements IEdKeyOperations {
+    readonly keyType = "Ed";
     readonly #key: KeyObject;
     readonly #metadata: EdKeyMetadata;
 
     constructor(privateKey: PrivateKey | KeyObject) {
-        const given = isKeyObject(privateKey) ? privateKey : (privateKey as PrivateKey | undefined)?.hidden;
-        const key = (typeof given === "string" ? createPrivateKey(given) : given) as KeyObject;
-        if (!isKeyObject(key) || key.type !== "private") {
-            throw new Error("LocalEdKeyOperations: a private key is required");
-        }
+        const key = privateKeyObjectOf(privateKey, "LocalEdKeyOperations");
         const keyType = key.asymmetricKeyType;
         if (!isEdKeyType(keyType)) {
             throw new Error(`LocalEdKeyOperations supports Ed25519 and Ed448 keys only, got a "${keyType}" key`);
@@ -58,8 +56,7 @@ export class LocalEdKeyOperations implements IEdKeyOperations {
     }
 
     async getPublicKey(): Promise<ArrayBuffer> {
-        const spki = createPublicKey(this.#key).export({ type: "spki", format: "der" });
-        return new Uint8Array(spki).slice().buffer;
+        return spkiOfPrivateKey(this.#key);
     }
 
     signSync(data: Uint8Array): Buffer {

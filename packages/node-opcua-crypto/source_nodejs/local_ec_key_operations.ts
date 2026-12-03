@@ -21,16 +21,16 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // ---------------------------------------------------------------------------------------------------------------------
 
-import { createPrivateKey, createPublicKey, type KeyObject, sign as signWithNodeCrypto } from "node:crypto";
+import { type KeyObject, sign as signWithNodeCrypto } from "node:crypto";
 import {
     type EcdsaSignParams,
     type EcKeyMetadata,
     ecdsaSignatureLength,
     type IEcKeyOperations,
-    isKeyObject,
     type PrivateKey,
 } from "../source/index.js";
 import { ecdsaAlgorithmOfCurve } from "../source/x509/_key_algorithm.js";
+import { privateKeyObjectOf, spkiOfPrivateKey } from "./_private_key_object.js";
 
 const nodeHashNames: Record<string, string> = { "SHA-256": "sha256", "SHA-384": "sha384", "SHA-512": "sha512" };
 
@@ -46,11 +46,7 @@ export class LocalEcKeyOperations implements IEcKeyOperations {
     readonly #metadata: EcKeyMetadata;
 
     constructor(privateKey: PrivateKey | KeyObject) {
-        const given = isKeyObject(privateKey) ? privateKey : (privateKey as PrivateKey | undefined)?.hidden;
-        const key = (typeof given === "string" ? createPrivateKey(given) : given) as KeyObject;
-        if (!isKeyObject(key) || key.type !== "private") {
-            throw new Error("LocalEcKeyOperations: a private key is required");
-        }
+        const key = privateKeyObjectOf(privateKey, "LocalEcKeyOperations");
         if (key.asymmetricKeyType !== "ec") {
             throw new Error(`LocalEcKeyOperations supports elliptic curve keys only, got a "${key.asymmetricKeyType}" key`);
         }
@@ -74,8 +70,7 @@ export class LocalEcKeyOperations implements IEcKeyOperations {
     }
 
     async getPublicKey(): Promise<ArrayBuffer> {
-        const spki = createPublicKey(this.#key).export({ type: "spki", format: "der" });
-        return new Uint8Array(spki).slice().buffer;
+        return spkiOfPrivateKey(this.#key);
     }
 
     signSync(data: Uint8Array, params: EcdsaSignParams): Buffer {

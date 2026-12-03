@@ -37,12 +37,15 @@ import {
     ecKeyOperationsFromPrivateKey,
     exploreCertificate,
     hasSyncEcKeyOperations,
+    hasSyncEdKeyOperations,
     type IEcKeyOperations,
     type IKeyOperations,
     isCaSigner,
     isEcKeyOperations,
+    isEdKeyOperations,
     isKeyOperations,
     LocalEcKeyOperations,
+    LocalEdKeyOperations,
     LocalKeyOperations,
     x509,
 } from "node-opcua-crypto";
@@ -126,7 +129,7 @@ describe("LocalEcKeyOperations", { timeout: 60000 }, () => {
     });
 });
 
-describe("the two kinds of key operations are told apart", () => {
+describe("the three kinds of key operations are told apart", () => {
     it("by what each one can do", () => {
         const ec = new LocalEcKeyOperations(nodeCrypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey);
         const rsaKey = nodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
@@ -138,6 +141,17 @@ describe("the two kinds of key operations are told apart", () => {
         expect(isKeyOperations(rsa)).toEqual(true);
         expect(isEcKeyOperations(null)).toEqual(false);
         expect(isEcKeyOperations("a key")).toEqual(false);
+
+        // an EdDSA key has the methods of an EC key: its keyType tells it apart
+        const ed = new LocalEdKeyOperations(nodeCrypto.generateKeyPairSync("ed25519").privateKey);
+        expect(isEdKeyOperations(ed)).toEqual(true);
+        expect(isEcKeyOperations(ed)).toEqual(false);
+        expect(isKeyOperations(ed)).toEqual(false);
+        expect(isEdKeyOperations(ec)).toEqual(false);
+        expect(isEdKeyOperations(rsa)).toEqual(false);
+        expect(isEdKeyOperations(null)).toEqual(false);
+        expect(isEdKeyOperations({ keyType: "Ed" })).toEqual(false);
+        expect(hasSyncEdKeyOperations(ed)).toEqual(true);
 
         expect(hasSyncEcKeyOperations(ec)).toEqual(true);
         expect(hasSyncEcKeyOperations(asRemote(ec))).toEqual(false);
@@ -151,8 +165,11 @@ describe("the two kinds of key operations are told apart", () => {
         const rsa = new LocalKeyOperations({ hidden: rsaKey.export({ type: "pkcs8", format: "pem" }).toString() });
 
         // both have sign() and getPublicKey(), as a signer has
+        const ed = new LocalEdKeyOperations(nodeCrypto.generateKeyPairSync("ed448").privateKey);
         expect(isCaSigner(ec as never)).toEqual(false);
         expect(isCaSigner(rsa as never)).toEqual(false);
+        expect(isCaSigner(ed as never)).toEqual(false);
+        expect(isCaSigner(await caSignerFromAnyKeyOperations(ed))).toEqual(true);
         expect(isCaSigner(caSignerFromPrivateKey(ecKey))).toEqual(true);
         expect(isCaSigner(await caSignerFromAnyKeyOperations(ec))).toEqual(true);
         expect(isCaSigner(await caSignerFromAnyKeyOperations(rsa))).toEqual(true);
@@ -322,6 +339,15 @@ describe("a signer over opaque elliptic curve key operations", { timeout: 60000 
         await expect(caSignerFromAnyKeyOperations(other)).rejects.toThrow(
             /declares a key of type "ED25519": "RSA", "EC" and "Ed" are supported/,
         );
+    });
+
+    it("refuses, by name, a provider that declares no metadata", async () => {
+        const { privateKey } = nodeCrypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+        const none = {
+            ...asRemote(new LocalEcKeyOperations(privateKey)),
+            getKeyMetadata: async () => undefined,
+        } as unknown as IEcKeyOperations;
+        await expect(caSignerFromAnyKeyOperations(none)).rejects.toThrow(/declares a key of type "undefined"/);
     });
 
     it("refuses a provider that declares another curve than the one of its key", async () => {

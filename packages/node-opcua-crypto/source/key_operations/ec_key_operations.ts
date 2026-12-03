@@ -84,17 +84,19 @@ export interface IEcKeyOperations {
 /**
  * True when `value` implements {@link IEcKeyOperations}: it can sign and
  * tell its metadata, and it cannot decrypt. An {@link IKeyOperations}
- * object, which has `decryptBlock`, is not one.
+ * object, which has `decryptBlock`, is not one, nor an
+ * {@link IEdKeyOperations} object, which says `keyType: "Ed"`.
  */
 export function isEcKeyOperations(value: unknown): value is IEcKeyOperations {
     if (value === null || typeof value !== "object") {
         return false;
     }
-    const candidate = value as IEcKeyOperations & { decryptBlock?: unknown };
+    const candidate = value as IEcKeyOperations & { decryptBlock?: unknown; keyType?: unknown };
     return (
         typeof candidate.sign === "function" &&
         typeof candidate.getKeyMetadata === "function" &&
-        typeof candidate.decryptBlock !== "function"
+        typeof candidate.decryptBlock !== "function" &&
+        candidate.keyType !== "Ed"
     );
 }
 
@@ -104,5 +106,13 @@ export function isEcKeyOperations(value: unknown): value is IEcKeyOperations {
  * methods are required together.
  */
 export function hasSyncEcKeyOperations(ops: IEcKeyOperations): boolean {
+    return hasSyncSigning(ops);
+}
+
+/**
+ * True when key operations that sign, of any key type, provide the
+ * complete synchronous fast path: `signSync` and `getKeyMetadataSync`.
+ */
+export function hasSyncSigning(ops: { signSync?: unknown; getKeyMetadataSync?: unknown }): boolean {
     return typeof ops.signSync === "function" && typeof ops.getKeyMetadataSync === "function";
 }
