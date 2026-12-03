@@ -21,24 +21,36 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // ---------------------------------------------------------------------------------------------------------------------
 
-import { createPublicKey, createSign, createVerify, type KeyObject } from "node:crypto";
+import type { KeyObject } from "node:crypto";
+import * as nodeCrypto from "node:crypto";
 import type { Certificate, CertificatePEM, PrivateKey } from "./common.js";
 import { exploreCertificate } from "./crypto_explore_certificate.js";
 import { privateDecrypt_long, publicEncrypt_long, toPem } from "./crypto_utils.js";
 import { explorePrivateKey, getPrivateKeyType } from "./explore_private_key.js";
+import { isEdKeyType } from "./x509/_key_algorithm.js";
+
+/** The key types these functions can prove: RSA, elliptic curve, and EdDSA (Ed25519 and Ed448). */
+type MatchableKeyType = "rsa" | "ec" | "ed";
 
 /**
- * The type the certificate and the private key share, "rsa" or "ec", or
- * undefined when they are of different types and so cannot match. Throws
- * when they share a type these functions cannot prove, e.g. "ed25519".
+ * The type the certificate and the private key share, "rsa", "ec" or "ed",
+ * or undefined when they are of different types and so cannot match. Throws
+ * when they share a type these functions cannot prove, e.g. "x25519".
  *
  * A platform that cannot name the type of a key only has RSA keys, which is
  * what these functions handled before they knew another type.
  */
-function sharedKeyType(certificateKeyType: string | undefined, privateKey: PrivateKey, caller: string): "rsa" | "ec" | undefined {
+function sharedKeyType(
+    certificateKeyType: string | undefined,
+    privateKey: PrivateKey,
+    caller: string,
+): MatchableKeyType | undefined {
     const keyType = getPrivateKeyType(privateKey) ?? "rsa";
     if (certificateKeyType !== keyType) {
         return undefined;
+    }
+    if (isEdKeyType(keyType)) {
+        return "ed";
     }
     if (keyType !== "rsa" && keyType !== "ec") {
         throw new Error(`${caller}: "${keyType}" keys are not supported`);
@@ -50,9 +62,9 @@ function sharedKeyType(certificateKeyType: string | undefined, privateKey: Priva
  * Compare the two public keys as keys, not as bytes: a certificate may store
  * its point compressed, where the private key gives both coordinates.
  */
-function ecPublicKeyAndPrivateKeyMatches(certificate: CertificatePEM, privateKey: PrivateKey): boolean {
-    const fromCertificate = createPublicKey(certificate);
-    const fromPrivateKey = createPublicKey(privateKey.hidden as KeyObject | string);
+function publicKeyObjectsMatch(certificate: CertificatePEM, privateKey: PrivateKey): boolean {
+    const fromCertificate = nodeCrypto.createPublicKey(certificate);
+    const fromPrivateKey = nodeCrypto.createPublicKey(privateKey.hidden as KeyObject | string);
     return fromCertificate.equals(fromPrivateKey);
 }
 
@@ -69,8 +81,8 @@ export function publicKeyAndPrivateKeyMatches(certificate: Certificate, privateK
     if (!keyType) {
         return false;
     }
-    if (keyType === "ec") {
-        return ecPublicKeyAndPrivateKeyMatches(toPem(certificate, "CERTIFICATE"), privateKey);
+    if (keyType !== "rsa") {
+        return publicKeyObjectsMatch(toPem(certificate, "CERTIFICATE"), privateKey);
     }
     const modulus1 = subjectPublicKeyInfo.subjectPublicKey.modulus;
     const modulus2 = explorePrivateKey(privateKey).modulus;
@@ -95,15 +107,15 @@ function certificateMatchesPrivateKeyPEM(certificate: CertificatePEM, privateKey
 }
 
 /**
- * An elliptic curve key cannot encrypt, so the proof is a signature: what the
- * private key signs, the certificate must verify.
+ * An elliptic curve or EdDSA key cannot encrypt, so the proof is a
+ * signature: what the private key signs, the certificate must verify.
+ * EdDSA takes no digest.
  */
-function ecCertificateMatchesPrivateKey(certificate: CertificatePEM, privateKey: PrivateKey): boolean {
+function signatureMatches(certificate: CertificatePEM, privateKey: PrivateKey, keyType: "ec" | "ed"): boolean {
     const data = Buffer.from("Lorem Ipsum");
-    const signature = createSign("sha256")
-        .update(data)
-        .sign(privateKey.hidden as KeyObject | string);
-    return createVerify("sha256").update(data).verify(certificate, signature);
+    const digest = keyType === "ec" ? "sha256" : null;
+    const signature = nodeCrypto.sign(digest, data, privateKey.hidden as KeyObject | string);
+    return nodeCrypto.verify(digest, data, certificate, signature);
 }
 
 /**
@@ -120,12 +132,9 @@ export function certificateMatchesPrivateKey(certificate: Certificate, privateKe
         return false;
     }
     const certificatePEM = toPem(certificate, "CERTIFICATE");
-    if (keyType === "ec") {
+    if (keyType !== "rsa") {
         // a key on another curve cannot be the certificate's, and need not be tried
-        return (
-            ecPublicKeyAndPrivateKeyMatches(certificatePEM, privateKey) &&
-            ecCertificateMatchesPrivateKey(certificatePEM, privateKey)
-        );
+        return publicKeyObjectsMatch(certificatePEM, privateKey) && signatureMatches(certificatePEM, privateKey, keyType);
     }
     const e = explorePrivateKey(privateKey);
     const blockSize = e.modulus.length;

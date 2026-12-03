@@ -202,9 +202,11 @@ export function toWebCryptoCurveName(namedCurve: string): WebCryptoCurveName {
  * elliptic curve key signs with ECDSA and the hash of its curve.
  */
 export function signingAlgorithmOfKey(key: CryptoKey): CaSignAlgorithm {
-    // an EdDSA key signs with its own algorithm, with no choice of hash (RFC 8410)
-    if (isEdDsaKeyName(key.algorithm.name)) {
-        return { name: key.algorithm.name };
+    // an EdDSA key signs with its own algorithm, with no choice of hash (RFC 8410);
+    // Ed448 may name itself { name: "EdDSA", namedCurve: "Ed448" }
+    const edDsaKeyName = edDsaKeyNameOfAlgorithm(key.algorithm);
+    if (edDsaKeyName) {
+        return { name: edDsaKeyName };
     }
     if (key.algorithm.name !== "ECDSA") {
         return { name: "RSASSA-PKCS1-v1_5", hash: { name: "SHA-256" } };

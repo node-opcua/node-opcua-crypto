@@ -113,6 +113,9 @@ const ECDSA_COORDINATE_BYTES: Record<EcdsaCurveName, number> = {
     brainpoolP512r1: 64,
 };
 
+// in the browser build as well, next to its ECDSA sibling
+export { edDsaSignatureLength } from "./_key_algorithm.js";
+
 /**
  * The length in bytes of an ECDSA signature in its `r || s` form (IEEE
  * P1363) for a key on `namedCurve`: twice the size of a coordinate.
@@ -392,13 +395,13 @@ function withX509AlgorithmNames(crypto: Crypto): Crypto {
                 return value;
             }
             if (prop === "sign" || prop === "verify") {
-                return (algorithm: AlgorithmIdentifier, key: CryptoKey, ...rest: unknown[]) =>
-                    (value as (...args: unknown[]) => unknown).call(
-                        target,
-                        toWebCryptoAlgorithm(algorithm),
-                        ed448KeyOfHandle.get(key) ?? key,
-                        ...rest,
-                    );
+                // a key of Node (or the handle of one) reads the name Ed448; a key that
+                // names itself otherwise is used with the algorithm in its own form
+                return (algorithm: AlgorithmIdentifier, key: CryptoKey, ...rest: unknown[]) => {
+                    const realKey = ed448KeyOfHandle.get(key) ?? key;
+                    const algorithmOfKey = realKey.algorithm?.name === "Ed448" ? toWebCryptoAlgorithm(algorithm) : algorithm;
+                    return (value as (...args: unknown[]) => unknown).call(target, algorithmOfKey, realKey, ...rest);
+                };
             }
             if (prop === "importKey") {
                 return (format: unknown, keyData: unknown, algorithm: AlgorithmIdentifier, ...rest: unknown[]) =>
@@ -467,7 +470,10 @@ export async function webCryptoFromSigner(
     // WebCrypto imports an RSA key and a key on a NIST curve; for any other
     // curve the generators get a handle, and the SPKI bytes when they ask
     // to export it - which is all they ever do with a public key.
-    const importable = signer.algorithm.name !== "ECDSA" || WEBCRYPTO_CURVES.has(signer.algorithm.namedCurve);
+    // WebCrypto of Node has Ed448 as an experimental feature, which warns at
+    // its first use: an Ed448 key takes the handle as well, as it needs no WebCrypto
+    const importable =
+        signer.algorithm.name === "ECDSA" ? WEBCRYPTO_CURVES.has(signer.algorithm.namedCurve) : signer.algorithm.name !== "Ed448";
     if (!importable) {
         // importKey refuses bytes that are not a key of the declared kind;
         // a key that is not imported gets the same check from OpenSSL
@@ -475,7 +481,12 @@ export async function webCryptoFromSigner(
     }
     const publicKey = importable
         ? await baseCrypto.subtle.importKey("spki", publicKeyDer, signer.algorithm, true, ["verify"])
-        : ({ type: "public", extractable: true, algorithm: signer.algorithm, usages: ["verify"] } as CryptoKey);
+        : ({
+              type: "public",
+              extractable: true,
+              algorithm: toX509SigningAlgorithm(signer.algorithm),
+              usages: ["verify"],
+          } as CryptoKey);
 
     // Never dereferenced for key material — subtle.sign below recognizes it
     // by identity and routes to signer.sign() instead of using it as a key.
