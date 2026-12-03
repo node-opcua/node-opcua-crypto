@@ -198,8 +198,9 @@ describe("caSignerFromPrivateKey", { timeout: 60000 }, () => {
     });
 
     it("refuses a key it cannot sign a certificate with", () => {
-        const ed25519 = nodeCrypto.generateKeyPairSync("ed25519");
-        expect(() => caSignerFromPrivateKey(ed25519.privateKey)).toThrow(/"ed25519" keys are not supported/);
+        // an X25519 key agrees on a key, and does not sign
+        const x25519 = nodeCrypto.generateKeyPairSync("x25519");
+        expect(() => caSignerFromPrivateKey(x25519.privateKey)).toThrow(/"x25519" keys are not supported/);
 
         const secp256k1 = nodeCrypto.generateKeyPairSync("ec", { namedCurve: "secp256k1" });
         expect(() => caSignerFromPrivateKey(secp256k1.privateKey)).toThrow(/Unsupported elliptic curve: secp256k1/);

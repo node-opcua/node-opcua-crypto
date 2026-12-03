@@ -29,6 +29,15 @@ export async function buildPublicKey(privateKey: CryptoKey): Promise<CryptoKey> 
     // export private key to JWK
     const jwk = await crypto.subtle.exportKey("jwk", privateKey);
 
+    if (privateKey.algorithm.name === "Ed25519" || privateKey.algorithm.name === "Ed448") {
+        // the public half of an EdDSA key is its x, and nothing of the private d
+        const { kty, crv, x } = jwk;
+        const edPublicKey = await crypto.subtle.importKey("jwk", { kty, crv, x }, { name: privateKey.algorithm.name }, true, [
+            "verify",
+        ]);
+        return edPublicKey as unknown as CryptoKey;
+    }
+
     if (privateKey.algorithm.name === "ECDSA") {
         // the public half of an elliptic curve key is its point: keep the
         // curve and the two coordinates, and nothing of the private scalar

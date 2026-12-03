@@ -23,6 +23,9 @@
 import { getCrypto, x509 } from "./_crypto.js";
 import {
     type EcPrivateKeyAlgorithm,
+    type EdPrivateKeyAlgorithm,
+    edDsaKeyNameOf,
+    isEdDsaKeyName,
     type RsaModulusLength,
     readPkcs8KeyAlgorithm,
     toWebCryptoCurveName,
@@ -33,6 +36,8 @@ export type {
     BrainpoolNamedCurve,
     EcNamedCurve,
     EcPrivateKeyAlgorithm,
+    EdDsaKeyName,
+    EdPrivateKeyAlgorithm,
     RsaModulusLength,
 } from "./_key_algorithm.js";
 
@@ -43,12 +48,19 @@ const SEC1_PEM_HEADER = "-----BEGIN EC PRIVATE KEY-----";
  * generate a pair of private/public keys.
  *
  * A number asks for an RSA key of that length in bits;
- * `{ type: "ec", namedCurve: "prime256v1" }` asks for an elliptic curve key.
+ * `{ type: "ec", namedCurve: "prime256v1" }` asks for an elliptic curve key;
+ * `{ type: "ed25519" }` or `{ type: "ed448" }` asks for an EdDSA key (RFC 8032).
  */
-export async function generateKeyPair(keyAlgorithm: RsaModulusLength | EcPrivateKeyAlgorithm = 2048): Promise<CryptoKeyPair> {
+export async function generateKeyPair(
+    keyAlgorithm: RsaModulusLength | EcPrivateKeyAlgorithm | EdPrivateKeyAlgorithm = 2048,
+): Promise<CryptoKeyPair> {
     const crypto = getCrypto();
 
     if (typeof keyAlgorithm !== "number") {
+        if (keyAlgorithm?.type === "ed25519" || keyAlgorithm?.type === "ed448") {
+            const edAlg = { name: edDsaKeyNameOf(keyAlgorithm) };
+            return (await crypto.subtle.generateKey(edAlg, true, ["sign", "verify"])) as CryptoKeyPair;
+        }
         if (keyAlgorithm?.type !== "ec") {
             throw new Error(`generateKeyPair: unsupported key algorithm ${JSON.stringify(keyAlgorithm)}`);
         }
@@ -70,9 +82,11 @@ export async function generateKeyPair(keyAlgorithm: RsaModulusLength | EcPrivate
 
 /**
  *  generate a private key: RSA of length 1024, 2048, 3072 or 4096 bits,
- *  or on an elliptic curve (see {@link generateKeyPair})
+ *  on an elliptic curve, or for EdDSA (see {@link generateKeyPair})
  */
-export async function generatePrivateKey(keyAlgorithm: RsaModulusLength | EcPrivateKeyAlgorithm = 2048): Promise<CryptoKey> {
+export async function generatePrivateKey(
+    keyAlgorithm: RsaModulusLength | EcPrivateKeyAlgorithm | EdPrivateKeyAlgorithm = 2048,
+): Promise<CryptoKey> {
     return (await generateKeyPair(keyAlgorithm)).privateKey;
 }
 
@@ -87,13 +101,16 @@ export async function privateKeyToPEM(privateKey: CryptoKey) {
 }
 
 /**
- * import a PKCS#8 private key. The key says itself whether it is an RSA key
- * or an elliptic curve one, and on which curve.
+ * import a PKCS#8 private key. The key says itself whether it is an RSA key,
+ * an elliptic curve one, and on which curve, or an EdDSA one.
  */
 export async function derToPrivateKey(privDer: ArrayBuffer): Promise<CryptoKey> {
     const crypto = getCrypto();
 
     const keyAlgorithm = readPkcs8KeyAlgorithm(privDer);
+    if (isEdDsaKeyName(keyAlgorithm?.algorithm)) {
+        return (await crypto.subtle.importKey("pkcs8", privDer, { name: keyAlgorithm.algorithm }, true, ["sign"])) as CryptoKey;
+    }
     if (keyAlgorithm?.algorithm === "ecPublicKey") {
         if (!keyAlgorithm.namedCurve) {
             throw new Error("derToPrivateKey: the elliptic curve key does not name its curve");

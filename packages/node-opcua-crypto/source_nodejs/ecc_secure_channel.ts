@@ -25,19 +25,63 @@
  * The key agreement of the OPC UA SecurityPolicies that use elliptic curve
  * cryptography (OPC 10000-6, 6.8): the ephemeral key that takes the place of
  * a nonce, the shared secret of the two ephemeral keys, the keys derived from
- * it with HKDF, and the check of an ECDSA signature.
+ * it with HKDF, and the check of an ECDSA or an EdDSA signature.
  *
  * It works through `node:crypto`. The browser build does not have it.
  *
  * @module node_opcua_crypto
  */
-import { createECDH, createPublicKey, type ECDH, hkdfSync, type KeyObject, verify as verifyWithNodeCrypto } from "node:crypto";
+import {
+    createECDH,
+    createPrivateKey,
+    createPublicKey,
+    diffieHellman,
+    type ECDH,
+    generateKeyPairSync,
+    hkdfSync,
+    type KeyObject,
+    verify as verifyWithNodeCrypto,
+} from "node:crypto";
 import type { EcdsaSignParams } from "../source/key_operations/ec_key_operations.js";
 import { type BrainpoolNamedCurve, type EcNamedCurve, ecdsaAlgorithmOfCurve } from "../source/x509/_key_algorithm.js";
 import { ecdsaSignatureLength } from "../source/x509/ca_signer.js";
 
-/** A curve of an ephemeral key, under its OpenSSL name: `prime256v1`, `brainpoolP384r1`. */
-export type EphemeralKeyCurve = EcNamedCurve | BrainpoolNamedCurve;
+/**
+ * The two Montgomery curves of RFC 7748, for the key agreement of the
+ * policies ECC_curve25519 and ECC_curve448, under the names Node gives them.
+ */
+export type MontgomeryCurve = "x25519" | "x448";
+
+/**
+ * A curve of an ephemeral key, under its OpenSSL name: `prime256v1`,
+ * `brainpoolP384r1`, or `x25519` and `x448` for the curves of RFC 7748.
+ */
+export type EphemeralKeyCurve = EcNamedCurve | BrainpoolNamedCurve | MontgomeryCurve;
+
+/**
+ * The length in bytes of a public key and of a shared secret on a curve of
+ * RFC 7748 (5): 32 for X25519, 56 for X448.
+ */
+const montgomeryKeyLength: Record<MontgomeryCurve, number> = { x25519: 32, x448: 56 };
+
+/** The start of a PKCS#8 private key on a curve of RFC 7748 (RFC 8410, 7), before the bytes of the key. */
+const montgomeryPkcs8Prefix: Record<MontgomeryCurve, string> = {
+    x25519: "302e020100300506032b656e04220420",
+    x448: "3046020100300506032b656f043a0438",
+};
+
+function isMontgomeryCurve(namedCurve: string): namedCurve is MontgomeryCurve {
+    return namedCurve === "x25519" || namedCurve === "x448";
+}
+
+/** The public key of a curve of RFC 7748 in the form RFC 7748 gives it: its u coordinate, little-endian. */
+function rawMontgomeryPublicKey(key: KeyObject): Buffer {
+    const x = key.export({ format: "jwk" }).x;
+    if (typeof x !== "string") {
+        throw new Error("EphemeralEcKey: the key has no public value");
+    }
+    return Buffer.from(x, "base64url");
+}
 
 /** The length in bytes of one coordinate of a point of the curve. Throws for a curve that is not supported. */
 function coordinateLength(namedCurve: string): number {
@@ -46,10 +90,14 @@ function coordinateLength(namedCurve: string): number {
 
 /**
  * The length in bytes of the public key of an ephemeral key on `namedCurve`,
- * as OPC UA sends it: the two coordinates, 64 bytes for `prime256v1`. It is
- * the `SecureChannelNonceLength` of the SecurityPolicy.
+ * as OPC UA sends it: the two coordinates, 64 bytes for `prime256v1`, or the
+ * key of RFC 7748, 32 bytes for `x25519` and 56 for `x448`. It is the
+ * `SecureChannelNonceLength` of the SecurityPolicy.
  */
 export function ephemeralPublicKeyLength(namedCurve: EphemeralKeyCurve): number {
+    if (isMontgomeryCurve(namedCurve)) {
+        return montgomeryKeyLength[namedCurve];
+    }
     return 2 * coordinateLength(namedCurve);
 }
 
@@ -72,15 +120,28 @@ export class EphemeralEcKey {
      * The public key in the form OPC UA sends: the coordinates `x` then `y`,
      * each a big-endian integer padded with zeros to the size of the curve.
      * There is no leading format byte and no compression.
+     *
+     * On `x25519` and `x448` it is the public key of RFC 7748 (5): 32 or 56
+     * bytes, little-endian.
      */
     readonly publicKey: Buffer;
-    readonly #ecdh: ECDH;
+    /** the key pair on a curve of Weierstrass form, through ECDH */
+    #ecdh: ECDH | null = null;
+    /** the private key on a curve of RFC 7748 */
+    #montgomeryKey: KeyObject | null = null;
     readonly #coordinateLength: number;
 
     /** Makes a key pair on `namedCurve` with a new random private key. */
     constructor(namedCurve: EphemeralKeyCurve) {
-        this.#coordinateLength = coordinateLength(namedCurve);
         this.namedCurve = namedCurve;
+        if (isMontgomeryCurve(namedCurve)) {
+            this.#coordinateLength = montgomeryKeyLength[namedCurve];
+            const { privateKey, publicKey } = generateKeyPairSync(namedCurve as "x25519");
+            this.#montgomeryKey = privateKey;
+            this.publicKey = rawMontgomeryPublicKey(publicKey);
+            return;
+        }
+        this.#coordinateLength = coordinateLength(namedCurve);
         this.#ecdh = createECDH(namedCurve);
         this.#ecdh.generateKeys();
         this.publicKey = this.#ecdh.getPublicKey().subarray(1);
@@ -88,25 +149,46 @@ export class EphemeralEcKey {
 
     /**
      * Makes the key pair of a given private key: the big-endian integer
-     * `privateKey`. It is for tests with known answers. A key agreement on
-     * the wire takes `new EphemeralEcKey(namedCurve)`.
+     * `privateKey`, or on `x25519` and `x448` the private key of RFC 7748
+     * (32 or 56 bytes). It is for tests with known answers. A key agreement
+     * on the wire takes `new EphemeralEcKey(namedCurve)`.
      */
     static fromPrivateKey(namedCurve: EphemeralKeyCurve, privateKey: Uint8Array): EphemeralEcKey {
         const key = new EphemeralEcKey(namedCurve);
-        key.#ecdh.setPrivateKey(Buffer.from(privateKey));
-        (key as { publicKey: Buffer }).publicKey = key.#ecdh.getPublicKey().subarray(1);
+        if (isMontgomeryCurve(namedCurve)) {
+            const length = montgomeryKeyLength[namedCurve];
+            if (!privateKey || privateKey.length !== length) {
+                throw new Error(
+                    `EphemeralEcKey: a private key on ${namedCurve} has ${length} bytes, got ${privateKey?.length ?? 0}`,
+                );
+            }
+            const der = Buffer.concat([Buffer.from(montgomeryPkcs8Prefix[namedCurve], "hex"), privateKey]);
+            key.#montgomeryKey = createPrivateKey({ key: der, format: "der", type: "pkcs8" });
+            (key as { publicKey: Buffer }).publicKey = rawMontgomeryPublicKey(createPublicKey(key.#montgomeryKey));
+            return key;
+        }
+        const ecdh = key.#ecdh as ECDH;
+        ecdh.setPrivateKey(Buffer.from(privateKey));
+        (key as { publicKey: Buffer }).publicKey = ecdh.getPublicKey().subarray(1);
         return key;
     }
 
     /**
      * The shared secret of this key and the public key of the peer: the `x`
      * coordinate of the shared point, padded with zeros to the size of the
-     * curve. It is the input key material of {@link deriveEccKeyData}.
+     * curve. On `x25519` and `x448` it is the shared secret of RFC 7748 (6),
+     * 32 or 56 bytes. It is the input key material of {@link deriveEccKeyData}.
      *
      * Throws when `peerPublicKey` has not the length of a public key of the
-     * curve, or is not a point of the curve.
+     * curve, or is not a point of the curve. On `x25519` and `x448` it also
+     * throws when the shared secret is all zeros (RFC 7748, 6.1): the public
+     * key of the peer is then a point of small order.
      */
     computeSharedSecret(peerPublicKey: Uint8Array): Buffer {
+        if (this.#montgomeryKey) {
+            return this.#computeMontgomerySharedSecret(peerPublicKey);
+        }
+        const ecdh = this.#ecdh as ECDH;
         const expected = 2 * this.#coordinateLength;
         if (!peerPublicKey || peerPublicKey.length !== expected) {
             throw new Error(
@@ -115,7 +197,7 @@ export class EphemeralEcKey {
         }
         let secret: Buffer;
         try {
-            secret = this.#ecdh.computeSecret(Buffer.concat([Buffer.from([UNCOMPRESSED_POINT]), peerPublicKey]));
+            secret = ecdh.computeSecret(Buffer.concat([Buffer.from([UNCOMPRESSED_POINT]), peerPublicKey]));
         } catch {
             throw new Error(`EphemeralEcKey: the public key of the peer is not a point of ${this.namedCurve}`);
         }
@@ -126,6 +208,31 @@ export class EphemeralEcKey {
         const padded = Buffer.alloc(this.#coordinateLength);
         secret.copy(padded, this.#coordinateLength - secret.length);
         return padded;
+    }
+
+    #computeMontgomerySharedSecret(peerPublicKey: Uint8Array): Buffer {
+        const length = this.#coordinateLength;
+        if (!peerPublicKey || peerPublicKey.length !== length) {
+            throw new Error(
+                `EphemeralEcKey: a public key on ${this.namedCurve} has ${length} bytes, got ${peerPublicKey?.length ?? 0}`,
+            );
+        }
+        let secret: Buffer;
+        try {
+            const crv = this.namedCurve === "x25519" ? "X25519" : "X448";
+            const publicKey = createPublicKey({
+                key: { kty: "OKP", crv, x: Buffer.from(peerPublicKey).toString("base64url") },
+                format: "jwk",
+            });
+            secret = diffieHellman({ privateKey: this.#montgomeryKey as KeyObject, publicKey });
+        } catch {
+            throw new Error(`EphemeralEcKey: the public key of the peer is not a key of ${this.namedCurve}`);
+        }
+        // RFC 7748, 6.1: a peer key of small order gives a secret of zeros, which a party must refuse
+        if (secret.length !== length || secret.every((byte) => byte === 0)) {
+            throw new Error(`EphemeralEcKey: the public key of the peer gives no shared secret on ${this.namedCurve}`);
+        }
+        return secret;
     }
 }
 
@@ -285,4 +392,42 @@ export function verifyEcdsaSignature(
         return false;
     }
     return verifyWithNodeCrypto(digest, data, { key, dsaEncoding: "ieee-p1363" }, signature);
+}
+
+/** The length in bytes of an EdDSA signature (RFC 8032): 64 for Ed25519, 114 for Ed448. */
+const edDsaSignatureLengths: Record<string, number> = { ed25519: 64, ed448: 114 };
+
+/**
+ * The length in bytes of the signature of an EdDSA key (RFC 8032): 64 for
+ * `Ed25519`, 114 for `Ed448`. It is the length of the signature of the
+ * policies ECC_curve25519 and ECC_curve448.
+ */
+export function edDsaSignatureLength(keyName: "Ed25519" | "Ed448"): number {
+    const length = edDsaSignatureLengths[keyName?.toLowerCase()];
+    if (!length) {
+        throw new Error(`edDsaSignatureLength: unsupported EdDSA key ${keyName}`);
+    }
+    return length;
+}
+
+/**
+ * True when `signature` is the EdDSA signature (RFC 8032, pure EdDSA, with
+ * no context) of `data` by the private key of `publicKey`: an Ed25519 or an
+ * Ed448 key. A signature of another length than the one of the key is not
+ * valid.
+ *
+ * `publicKey` is a `KeyObject`, or a public key in PEM. The public half of a
+ * private `KeyObject` is taken.
+ * Throws when the key is not an Ed25519 or an Ed448 key.
+ */
+export function verifyEdDsaSignature(data: Uint8Array, signature: Uint8Array, publicKey: KeyObject | string): boolean {
+    const key = typeof publicKey === "string" || publicKey.type !== "public" ? createPublicKey(publicKey) : publicKey;
+    const expected = edDsaSignatureLengths[key.asymmetricKeyType ?? ""];
+    if (!expected) {
+        throw new Error(`verifyEdDsaSignature: an Ed25519 or Ed448 key is required, got a "${key.asymmetricKeyType}" key`);
+    }
+    if (!signature || signature.length !== expected) {
+        return false;
+    }
+    return verifyWithNodeCrypto(null, data, key, signature);
 }
