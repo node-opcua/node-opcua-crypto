@@ -30,8 +30,33 @@ import {
     privateKeyToPEM,
     type RsaModulusLength,
 } from "../source/index.js";
-import { isSupportedCurve } from "../source/x509/_key_algorithm.js";
+import { isEdPrivateKeyAlgorithm, isSupportedCurve } from "../source/x509/_key_algorithm.js";
 import { restrictPrivateKeyFilePermissions } from "./permissions.js";
+
+const publicKeyEncoding = { type: "spki", format: "pem" } as const;
+
+/** The PKCS#8 PEM encoding of a private key, encrypted with `passphrase` when there is one. */
+function pkcs8PemEncoding(passphrase: string | Buffer | undefined) {
+    if (passphrase === undefined) {
+        return { type: "pkcs8", format: "pem" } as const;
+    }
+    const passphraseString = Buffer.isBuffer(passphrase) ? passphrase.toString("utf-8") : passphrase;
+    return { type: "pkcs8", format: "pem", cipher: "aes-256-cbc", passphrase: passphraseString } as const;
+}
+
+/**
+ * Makes a key with `node:crypto` and writes its private half, in PKCS#8 PEM,
+ * to a file that only its owner can read.
+ */
+async function writeKeyMadeByNode(
+    privateKeyFilename: string,
+    passphrase: string | Buffer | undefined,
+    makeKey: (privateKeyEncoding: ReturnType<typeof pkcs8PemEncoding>) => { privateKey: string },
+): Promise<void> {
+    const { privateKey } = makeKey(pkcs8PemEncoding(passphrase));
+    await fs.promises.writeFile(privateKeyFilename, privateKey, { encoding: "utf-8", mode: 0o600 });
+    await restrictPrivateKeyFilePermissions(privateKeyFilename);
+}
 
 export interface GeneratePrivateKeyFileOptions {
     /** Encrypt the generated key with this passphrase (PKCS#8, aes-256-cbc). Omit to write it unencrypted. */
@@ -53,40 +78,27 @@ export async function generatePrivateKeyFile(
     options: GeneratePrivateKeyFileOptions = {},
 ) {
     const { passphrase } = options;
-    if (typeof keyAlgorithm !== "number" && (keyAlgorithm?.type === "ed25519" || keyAlgorithm?.type === "ed448")) {
-        // through node:crypto: WebCrypto has Ed448 as an experimental feature only
-        const passphraseOfKey = Buffer.isBuffer(passphrase) ? passphrase.toString("utf-8") : passphrase;
-        const { privateKey } = generateKeyPairSync(keyAlgorithm.type as "ed25519", {
-            privateKeyEncoding:
-                passphraseOfKey !== undefined
-                    ? { type: "pkcs8", format: "pem", cipher: "aes-256-cbc", passphrase: passphraseOfKey }
-                    : { type: "pkcs8", format: "pem" },
-            publicKeyEncoding: { type: "spki", format: "pem" },
-        });
-        await fs.promises.writeFile(privateKeyFilename, privateKey, { encoding: "utf-8", mode: 0o600 });
-        await restrictPrivateKeyFilePermissions(privateKeyFilename);
+    if (isEdPrivateKeyAlgorithm(keyAlgorithm)) {
+        // node:crypto, as WebCrypto has Ed448 as an experimental feature only
+        await writeKeyMadeByNode(privateKeyFilename, passphrase, (privateKeyEncoding) =>
+            keyAlgorithm.type === "ed25519"
+                ? generateKeyPairSync("ed25519", { privateKeyEncoding, publicKeyEncoding })
+                : generateKeyPairSync("ed448", { privateKeyEncoding, publicKeyEncoding }),
+        );
         return;
     }
     if (typeof keyAlgorithm !== "number") {
-        // node:crypto and not WebCrypto, which does not know the brainpool
-        // curves; one path for every curve, with or without a passphrase
         if (keyAlgorithm?.type !== "ec") {
             throw new Error(`generatePrivateKeyFile: unsupported key algorithm ${JSON.stringify(keyAlgorithm)}`);
         }
         if (!isSupportedCurve(keyAlgorithm.namedCurve)) {
             throw new Error(`Unsupported elliptic curve: ${keyAlgorithm.namedCurve}`);
         }
-        const passphraseOfKey = Buffer.isBuffer(passphrase) ? passphrase.toString("utf-8") : passphrase;
-        const { privateKey } = generateKeyPairSync("ec", {
-            namedCurve: keyAlgorithm.namedCurve,
-            privateKeyEncoding:
-                passphraseOfKey !== undefined
-                    ? { type: "pkcs8", format: "pem", cipher: "aes-256-cbc", passphrase: passphraseOfKey }
-                    : { type: "pkcs8", format: "pem" },
-            publicKeyEncoding: { type: "spki", format: "pem" },
-        });
-        await fs.promises.writeFile(privateKeyFilename, privateKey, { encoding: "utf-8", mode: 0o600 });
-        await restrictPrivateKeyFilePermissions(privateKeyFilename);
+        // node:crypto and not WebCrypto, which does not know the brainpool
+        // curves; one path for every curve, with or without a passphrase
+        await writeKeyMadeByNode(privateKeyFilename, passphrase, (privateKeyEncoding) =>
+            generateKeyPairSync("ec", { namedCurve: keyAlgorithm.namedCurve, privateKeyEncoding, publicKeyEncoding }),
+        );
         return;
     }
     if (passphrase !== undefined) {
@@ -98,14 +110,9 @@ export async function generatePrivateKeyFile(
         // as `string` only (not `string | Buffer`, unlike createPrivateKey's
         // passphrase option elsewhere in this file/package), so a Buffer
         // passphrase is converted here.
-        const passphraseString: string = Buffer.isBuffer(passphrase) ? passphrase.toString("utf-8") : passphrase;
-        const { privateKey } = generateKeyPairSync("rsa", {
-            modulusLength: keyAlgorithm,
-            privateKeyEncoding: { type: "pkcs8", format: "pem", cipher: "aes-256-cbc", passphrase: passphraseString },
-            publicKeyEncoding: { type: "spki", format: "pem" },
-        });
-        await fs.promises.writeFile(privateKeyFilename, privateKey, { encoding: "utf-8", mode: 0o600 });
-        await restrictPrivateKeyFilePermissions(privateKeyFilename);
+        await writeKeyMadeByNode(privateKeyFilename, passphrase, (privateKeyEncoding) =>
+            generateKeyPairSync("rsa", { modulusLength: keyAlgorithm, privateKeyEncoding, publicKeyEncoding }),
+        );
         return;
     }
     const keys = await generateKeyPair(keyAlgorithm);

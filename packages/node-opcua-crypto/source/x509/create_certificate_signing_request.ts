@@ -26,7 +26,7 @@ import { Subject } from "../subject.js";
 import { ensurePemTrailingNewline, x509 } from "./_crypto.js";
 import { getAttributes } from "./_get_attributes.js";
 import { keyTypeOfAlgorithm } from "./_key_algorithm.js";
-import { type CaSigner, resolveCaKeyPair } from "./ca_signer.js";
+import { type CaSigner, resolveCaKeyPair, toX509SigningAlgorithm } from "./ca_signer.js";
 
 interface CreateCertificateSigningRequestOptions {
     /**
@@ -76,7 +76,7 @@ export async function createCertificateSigningRequest({
         {
             name,
             keys,
-            signingAlgorithm,
+            signingAlgorithm: toX509SigningAlgorithm(signingAlgorithm),
             extensions: [
                 basicConstraints,
                 new x509.KeyUsagesExtension(usages, true),

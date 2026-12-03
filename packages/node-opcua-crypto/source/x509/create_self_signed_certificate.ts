@@ -27,7 +27,7 @@ import { Subject } from "../subject.js";
 import { ensurePemTrailingNewline, x509 } from "./_crypto.js";
 import { getAttributes } from "./_get_attributes.js";
 import { keyTypeOfAlgorithm } from "./_key_algorithm.js";
-import { type CaSigner, resolveCaKeyPair } from "./ca_signer.js";
+import { type CaSigner, resolveCaKeyPair, toX509SigningAlgorithm } from "./ca_signer.js";
 
 export interface CreateSelfSignCertificateOptions {
     /** The key that signs the certificate and whose public half it carries — a raw key, or an HSM/KMS-backed {@link CaSigner}. */
@@ -109,7 +109,7 @@ export async function createSelfSignedCertificate({
             // for a raw RSA key resolveCaKeyPair yields exactly the historical
             // RSASSA-PKCS1-v1_5/SHA-256, for a raw elliptic curve key ECDSA with
             // the hash of the curve; for a CaSigner, the signer's declared algorithm
-            signingAlgorithm,
+            signingAlgorithm: toX509SigningAlgorithm(signingAlgorithm),
 
             keys,
 

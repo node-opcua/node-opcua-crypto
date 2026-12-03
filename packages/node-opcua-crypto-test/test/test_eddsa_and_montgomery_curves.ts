@@ -220,6 +220,32 @@ describe("Ed25519 and Ed448 keys and their certificates (RFC 8410)", () => {
             expect(keyUsage?.keyEncipherment).toBe(false);
         });
 
+        it(`${type}: a CA key that cannot be exported signs a certificate`, async () => {
+            const caKeys = await generateKeyPair({ type });
+            const { privDer } = await privateKeyToPEM(caKeys.privateKey);
+            const keyName = type === "ed25519" ? "Ed25519" : "Ed448";
+            const caPrivateKey = await crypto.subtle.importKey("pkcs8", privDer, { name: keyName }, false, ["sign"]);
+            const { csr } = await createCertificateSigningRequest({
+                privateKey: await generatePrivateKey({ type: "ed25519" }),
+                subject: `CN=${type}-from-locked-ca`,
+                purpose: CertificatePurpose.ForApplication,
+            });
+            const { cert } = await createCertificateFromCsr({
+                csr,
+                issuerName: "CN=LockedCA",
+                issuerPublicKey: caKeys.publicKey,
+                signingKey: caPrivateKey,
+                signingAlgorithm: { name: keyName },
+                purpose: CertificatePurpose.ForApplication,
+            });
+            const caPublicKey = nodeCrypto.createPublicKey({
+                key: Buffer.from(await crypto.subtle.exportKey("spki", caKeys.publicKey)),
+                format: "der",
+                type: "spki",
+            });
+            expect(new nodeCrypto.X509Certificate(cert).verify(caPublicKey)).toBe(true);
+        });
+
         it(`${type}: a CA refuses a signing request whose EdDSA signature is changed`, async () => {
             const caKeys = await generateKeyPair({ type: "ed25519" });
             const privateKey = await generatePrivateKey({ type });

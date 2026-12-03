@@ -43,11 +43,11 @@ const keyUsageApplicationEc =
     x509.KeyUsageFlags.keyAgreement |
     x509.KeyUsageFlags.keyCertSign;
 
-// key usage for CA certificate
 // RFC 8410, 5: an EdDSA key signs, and does not agree on a key
 const keyUsageApplicationEd =
     x509.KeyUsageFlags.digitalSignature | x509.KeyUsageFlags.nonRepudiation | x509.KeyUsageFlags.keyCertSign;
 
+// key usage for CA certificate
 const keyUsageCA = x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign;
 
 export function getAttributes(
