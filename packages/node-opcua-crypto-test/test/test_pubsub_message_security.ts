@@ -172,7 +172,10 @@ describe("PubSub AES-CTR", () => {
                 const plainText = sequence(length);
                 const cipherText = encryptPubSubMessage(keys, messageNonce, plainText);
                 expect(cipherText.length).toBe(length);
-                if (length > 0) {
+                // the key is random: a short cipher text equals its plain text by chance
+                // (1 byte: once in 256 runs); from 15 bytes on, that chance is nil. PUBSUB-9
+                // checks the bytes themselves against AES-CTR written by hand
+                if (length >= 15) {
                     expect(cipherText.equals(plainText)).toBe(false);
                 }
                 const decrypted = decryptPubSubMessage(keys, messageNonce, cipherText);
