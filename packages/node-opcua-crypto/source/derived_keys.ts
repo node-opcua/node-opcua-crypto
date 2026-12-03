@@ -43,7 +43,13 @@ import { exploreCertificateInfo } from "./explore_certificate.js";
 import { KeyedHmacSha256 } from "./hmac_sha256.js";
 import { WasmHmacSha256 } from "./hmac_sha256_wasm.js";
 
-function HMAC_HASH(sha1or256: "SHA1" | "SHA256", secret: Buffer, message: Buffer) {
+/**
+ * The hash of the HMAC that signs a chunk and of the P_HASH that derives keys from two nonces:
+ * SHA384 for a SecurityPolicy such as ECC_nistP384 (OPC 10000-7, HMAC-SHA2-384).
+ */
+export type DerivedKeysHash = "SHA1" | "SHA256" | "SHA384";
+
+function HMAC_HASH(sha1or256: DerivedKeysHash, secret: Buffer, message: Buffer) {
     return createHmac(sha1or256, secret).update(message).digest();
 }
 
@@ -98,9 +104,9 @@ function plus(buf1: Buffer, buf2: Buffer): Buffer {
 //
 // see also http://docs.oasis-open.org/ws-sx/ws-secureconversation/200512/ws-secureconversation-1.3-os.html
 //          http://csrc.nist.gov/publications/fips/fips180-4/fips-180-4.pdf
-export function makePseudoRandomBuffer(secret: Nonce, seed: Nonce, minLength: number, sha1or256: "SHA1" | "SHA256"): Buffer {
+export function makePseudoRandomBuffer(secret: Nonce, seed: Nonce, minLength: number, sha1or256: DerivedKeysHash): Buffer {
     assert(Buffer.isBuffer(seed));
-    assert(sha1or256 === "SHA1" || sha1or256 === "SHA256");
+    assert(sha1or256 === "SHA1" || sha1or256 === "SHA256" || sha1or256 === "SHA384");
 
     const a: Buffer[] = [];
     a[0] = seed;
@@ -121,7 +127,7 @@ export interface ComputeDerivedKeysOptions {
 
     encryptingBlockSize: number;
     algorithm: string;
-    sha1or256?: "SHA1" | "SHA256";
+    sha1or256?: DerivedKeysHash;
 }
 
 export interface DerivedKeys extends ComputeDerivedKeysOptions {
@@ -131,7 +137,7 @@ export interface DerivedKeys extends ComputeDerivedKeysOptions {
 
     encryptingBlockSize: number;
     algorithm: string;
-    sha1or256: "SHA1" | "SHA256";
+    sha1or256: DerivedKeysHash;
 
     signingKey: Buffer;
     encryptingKey: Buffer;
@@ -394,7 +400,7 @@ const keyedHmacs = new WeakMap<Buffer, KeyedHmac>();
 // KeyObject at every size, measured on a 4-core benchmark machine with Node 22 and 24. Where it is missing (older
 // Node, the web build) createHmac stays.
 const oneShotHash = (nodeCrypto as { hash?: (algorithm: string, data: Buffer, outputEncoding: "buffer") => Buffer }).hash;
-const HMAC_BLOCK_SIZE = 64; // SHA1 and SHA256
+const HMAC_BLOCK_SIZE = 64; // SHA1 and SHA256; a SHA384 chunk is signed by createHmac
 interface HmacPads {
     innerPad: Buffer;
     /** the outer pad followed by room for the inner digest */
@@ -463,11 +469,11 @@ export function makeMessageChunkSignatureWithDerivedKeys(message: Buffer, derive
     assert(Buffer.isBuffer(message));
     assert(Buffer.isBuffer(derivedKeys.signingKey));
     assert(typeof derivedKeys.sha1or256 === "string");
-    assert(derivedKeys.sha1or256 === "SHA1" || derivedKeys.sha1or256 === "SHA256");
+    assert(derivedKeys.sha1or256 === "SHA1" || derivedKeys.sha1or256 === "SHA256" || derivedKeys.sha1or256 === "SHA384");
     const signingKey = derivedKeys.signingKey;
     const sha256 = derivedKeys.sha1or256 === "SHA256";
     let signature: Buffer;
-    if (signingKey.length > HMAC_BLOCK_SIZE) {
+    if (derivedKeys.sha1or256 === "SHA384" || signingKey.length > HMAC_BLOCK_SIZE) {
         signature = createHmac(derivedKeys.sha1or256, keyObjectOf(signingKey)).update(message).digest();
     } else if (sha256 && message.length <= keyedHmacMaxMessage()) {
         signature = keyedHmacOf(signingKey).digest(message);
