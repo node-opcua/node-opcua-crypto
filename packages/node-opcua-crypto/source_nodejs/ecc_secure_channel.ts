@@ -33,6 +33,7 @@
  */
 import {
     createECDH,
+    createHmac,
     createPrivateKey,
     createPublicKey,
     diffieHellman,
@@ -318,7 +319,51 @@ export function deriveEccKeyData(sharedSecret: Uint8Array, salt: Uint8Array, has
     if (!Number.isInteger(length) || length < 1 || length > 255 * digest.length) {
         throw new Error(`deriveEccKeyData: length is from 1 to ${255 * digest.length} with ${hash}, got ${length}`);
     }
-    return Buffer.from(hkdfSync(digest.name, sharedSecret, salt, salt, length));
+    if (salt.length <= maxNativeHkdfInfoLength) {
+        return Buffer.from(hkdfSync(digest.name, sharedSecret, salt, salt, length));
+    }
+    return hkdfWithHmac(digest, sharedSecret, salt, salt, length);
+}
+
+/** Node.js refuses an info of more bytes than this in `hkdfSync`. RFC 5869 has no such limit. */
+const maxNativeHkdfInfoLength = 1024;
+
+/**
+ * HKDF of RFC 5869 made with HMAC: the extract step, then the expand step. It gives the same bytes
+ * as `hkdfSync`, and takes an info of any length.
+ */
+function hkdfWithHmac(
+    digest: { name: string; length: number },
+    inputKeyMaterial: Uint8Array,
+    salt: Uint8Array,
+    info: Uint8Array,
+    length: number,
+): Buffer {
+    // RFC 5869, 2.2: a salt that is not given is a string of zeros of the length of the hash
+    const extractKey = salt.length > 0 ? salt : Buffer.alloc(digest.length);
+    const pseudoRandomKey = createHmac(digest.name, extractKey).update(inputKeyMaterial).digest();
+    const blocks: Buffer[] = [];
+    let previous: Buffer = Buffer.alloc(0);
+    try {
+        for (let counter = 1, done = 0; done < length; counter++) {
+            previous = createHmac(digest.name, pseudoRandomKey)
+                .update(previous)
+                .update(info)
+                .update(Buffer.from([counter]))
+                .digest();
+            blocks.push(previous);
+            done += previous.length;
+        }
+        const all = Buffer.concat(blocks);
+        const keyData = Buffer.from(all.subarray(0, length));
+        all.fill(0);
+        return keyData;
+    } finally {
+        pseudoRandomKey.fill(0);
+        for (const block of blocks) {
+            block.fill(0);
+        }
+    }
 }
 
 /**

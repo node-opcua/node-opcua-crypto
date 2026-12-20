@@ -138,6 +138,62 @@ describe("key derivation of an ECC SecurityPolicy", () => {
         }
     }
 
+    // the values come from a second implementation of RFC 5869, in another language
+    const longInfoAnswers: { hash: EccKeyDerivationHash; saltLength: number; keyData: string }[] = [
+        {
+            hash: "SHA-256",
+            saltLength: 1025,
+            keyData:
+                "4c863916b7285329b29a6474e7a7f62c13052a62a43716725b14fd8d736fc6fce8e3516769879e687375eb181ffb0af9" +
+                "1a19ff8a3a6e550a84ee935c9335f3abc7730477ef273192d20e72e621bd873e",
+        },
+        {
+            hash: "SHA-256",
+            saltLength: 2414,
+            keyData:
+                "2c86a5f2d7d48637d7815304bce200bcc7f110f0f2ff35109bc79a67c8b8919dd41b13ee7b0b1f958eed7ebbabf45ec0" +
+                "ea5dda64670a5f73788feb76a8a554d7b120b275e6660cd41cf30a3f0f940f65",
+        },
+        {
+            hash: "SHA-384",
+            saltLength: 1025,
+            keyData:
+                "68515aa065752affa9e303a20ac5a21e945d8d2bac1d21f2307711b120dd860805a0d4c56d54361164b7fd17ab6fe2ab" +
+                "20cb4709f7767cdc5ba4fe9c8d4f1e8e008bf0e598ab31e7b88909f3ffb5b385",
+        },
+        {
+            hash: "SHA-384",
+            saltLength: 2414,
+            keyData:
+                "4da2e50f70cb47e359ca0375b02bfc7ecb4fae9a0177cd6a3d2479b00096f0da2bbecca5d57583ca1cc2cfd39bf3ca47" +
+                "4fb42c4d0ef6fad25f9d443c2b60abd1296f2a2a528de1003ff58d2396b11c07",
+        },
+    ];
+    for (const { hash, saltLength, keyData } of longInfoAnswers) {
+        it(`ECC-6b derives 80 bytes with HKDF ${hash} and a salt of ${saltLength} bytes, more than 1024`, () => {
+            // Given a secret 01 02 .. 20 and a salt whose byte i is (7 i + 3) modulo 256
+            const secret = Buffer.from(Array.from({ length: 32 }, (_, i) => i + 1));
+            const salt = Buffer.from(Array.from({ length: saltLength }, (_, i) => (i * 7 + 3) & 0xff));
+            // When the key data is derived
+            const derived = deriveEccKeyData(secret, salt, hash, 80);
+            // Then it is the known answer, and the answer of the HKDF written by hand in this file
+            expect(derived.toString("hex")).toBe(keyData);
+            expect(derived.toString("hex")).toBe(hkdfByHand(secret, salt, hash, 80).toString("hex"));
+        });
+    }
+
+    for (const hash of ["SHA-256", "SHA-384"] as const) {
+        it(`ECC-6c gives with ${hash} the same key data just under and just over 1024 bytes of salt as the HKDF by hand`, () => {
+            for (const saltLength of [1023, 1024, 1025, 1026]) {
+                const salt = Buffer.from(Array.from({ length: saltLength }, (_, i) => (i * 13 + 5) & 0xff));
+                for (const length of [1, 48, 49, 200]) {
+                    const derived = deriveEccKeyData(sharedSecret, salt, hash, length);
+                    expect(derived.toString("hex")).toBe(hkdfByHand(sharedSecret, salt, hash, length).toString("hex"));
+                }
+            }
+        });
+    }
+
     it("ECC-7 refuses an empty secret, a length out of range and an unknown hash", () => {
         const salt = makeEccKeyDerivationSalt("opcua-client", 64, clientNonce, serverNonce);
         expect(() => deriveEccKeyData(Buffer.alloc(0), salt, "SHA-256", 64)).toThrow(/shared secret is empty/);
