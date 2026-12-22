@@ -56,19 +56,19 @@
         "packages/node-opcua-crypto-web-demo"
     ],
     "dependencies": {
-        "@types/node": "^24.19.2",
+        "@types/node": "^24.19.5",
         "cross-env": "^10.1.0",
-        "glob": "^13.0.6",
+        "glob": "^15.0.10",
         "ts-node": "^10.9.2",
-        "tsup": "^8.5.1",
+        "tsup": "^9.0.0",
         "typescript": "^6.0.3"
     },
     "devDependencies": {
-        "@biomejs/biome": "^2.5.15",
-        "@rollup/plugin-node-resolve": "^16.0.3",
+        "@biomejs/biome": "^2.6.12",
+        "@rollup/plugin-node-resolve": "^16.1.0",
         "esbuild": "^0.28.2",
         "rollup-plugin-polyfill-node": "^0.13.0",
         "vite-plugin-node-polyfills": "^0.28.0",
-        "vitest": "^5.0.4"
+        "vitest": "^5.1.2"
     }
 }
