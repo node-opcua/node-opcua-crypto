@@ -107,7 +107,7 @@ export function toPem(raw_key: Certificate | Certificate[] | string, pem: string
 /**
  * Convert a PEM string to DER format.
  * If the PEM string contains multiple certificates, they will be concatenated in DER format.
- * 
+ *
  * @param raw_key The PEM string to convert.
  * @returns The DER buffer.
  */

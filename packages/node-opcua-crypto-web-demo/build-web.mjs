@@ -1,7 +1,7 @@
-import * as esbuild from "esbuild";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import * as esbuild from "esbuild";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -29,7 +29,7 @@ async function build() {
             // so esbuild bundles it from scratch (the pre-built dist/ has Node-only imports)
             "node-opcua-crypto/web": path.resolve(__dirname, "..", "node-opcua-crypto", "source", "index_web.ts"),
             // Node built-in → browser polyfill (with createPublicKey/createPrivateKey shims)
-            "crypto": path.resolve(__dirname, "..", "node-opcua-crypto-web", "shims", "node-crypto-shim.js"),
+            crypto: path.resolve(__dirname, "..", "node-opcua-crypto-web", "shims", "node-crypto-shim.js"),
             "node:crypto": path.resolve(__dirname, "..", "node-opcua-crypto-web", "shims", "node-crypto-shim.js"),
             assert: "assert",
             "node:assert": "assert",
@@ -53,7 +53,7 @@ async function build() {
             "@peculiar/webcrypto": path.resolve(__dirname, "..", "node-opcua-crypto-web", "shims", "webcrypto-shim.js"),
         },
         define: {
-            "global": "globalThis",
+            global: "globalThis",
             // Replace process.env references at compile time so _crypto.ts
             // doesn't crash when the process polyfill lacks .env
             "process.env.IGNORE_SUBTLE_FROM_CRYPTO": "undefined",

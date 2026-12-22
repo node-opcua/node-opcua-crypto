@@ -189,7 +189,7 @@ describe("Testing basicConstraint field", () => {
             privateKey,
             subject: "/CN=readBasicConstraint.ca-without-pathlen.test",
             validity: 30,
-            purpose: CertificatePurpose.ForCertificateAuthority
+            purpose: CertificatePurpose.ForCertificateAuthority,
         });
         const certificate = Buffer.from(der.rawData);
 

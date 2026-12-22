@@ -27,12 +27,9 @@ import { describe, expect, it } from "vitest";
 
 describe("Test Certificate Chain", () => {
     it("DX should verify a certificate chain", async () => {
-        const certificate1 = readCertificateChain(
-            path.join(__dirname, "../test-fixtures/certsChain/1000.pem"));
-        const certificate2 = readCertificateChain(
-            path.join(__dirname, "../test-fixtures/certsChain/cacert.pem"));
-        const certificate3 = readCertificateChain(
-            path.join(__dirname, "../test-fixtures/certsChain/wrongcacert.pem"));
+        const certificate1 = readCertificateChain(path.join(__dirname, "../test-fixtures/certsChain/1000.pem"));
+        const certificate2 = readCertificateChain(path.join(__dirname, "../test-fixtures/certsChain/cacert.pem"));
+        const certificate3 = readCertificateChain(path.join(__dirname, "../test-fixtures/certsChain/wrongcacert.pem"));
         expect((await verifyCertificateChain([...certificate1, ...certificate2])).status).toEqual("Good");
         expect((await verifyCertificateChain([...certificate2, ...certificate1])).status).toEqual("BadCertificateInvalid");
         expect(await verifyCertificateChain([...certificate1, ...certificate3])).toEqual({

@@ -1,6 +1,5 @@
 import { exploreCertificateInfo } from "node-opcua-crypto/web";
 
-
 try {
     exploreCertificateInfo(Buffer.from("123"));
 } catch (err) {

@@ -12,12 +12,8 @@
         "strict": true,
         "listFiles": false,
         "traceResolution": false,
-        "types": [
-            "node"
-        ],
+        "types": ["node"],
         "rootDir": "."
     },
-    "include": [
-        "./test/*.ts"
-    ]
+    "include": ["./test/*.ts"]
 }

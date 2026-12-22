@@ -129,7 +129,6 @@ describe("readCertificateChain", () => {
 });
 
 describe("certificatesToPem / writeCertificateChain", () => {
-
     const leafDerFile = path.join(certsChainDir, "1000.pem");
     const caDerFile = path.join(certsChainDir, "cacert.pem");
     const tmpDir = path.join(__dirname, "../tmp");

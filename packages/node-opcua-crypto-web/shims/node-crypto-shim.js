@@ -86,7 +86,7 @@ function derToPem(der, label) {
 
 function extractSPKIFromCertDER(der) {
     // Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm, sig }
-    let tlv = readTLV(der, 0);       // outer SEQUENCE
+    let tlv = readTLV(der, 0); // outer SEQUENCE
     let offset = tlv.dataOffset;
 
     // TBSCertificate ::= SEQUENCE { ... }
@@ -110,7 +110,7 @@ function extractSPKIFromCertDER(der) {
 
 function modulusLengthFromSPKI(spki) {
     let offset = 0;
-    let tlv = readTLV(spki, offset);   // SEQUENCE (SubjectPublicKeyInfo)
+    let tlv = readTLV(spki, offset); // SEQUENCE (SubjectPublicKeyInfo)
     offset = tlv.dataOffset;
 
     // algorithm SEQUENCE — skip
@@ -142,7 +142,7 @@ function modulusLengthFromPrivateKeyDER(der, isPKCS8) {
 
     if (isPKCS8) {
         // PrivateKeyInfo ::= SEQUENCE { version, algorithm, OCTET STRING }
-        tlv = readTLV(der, offset);   // outer SEQUENCE
+        tlv = readTLV(der, offset); // outer SEQUENCE
         offset = tlv.dataOffset;
 
         // version INTEGER — skip
@@ -176,9 +176,7 @@ function modulusLengthFromPrivateKeyDER(der, isPKCS8) {
 // ---------- createPublicKey / createPrivateKey ----------
 
 export function createPublicKey(input) {
-    const pem = typeof input === "string"
-        ? input
-        : (input?.key) ? input.key.toString() : input.toString();
+    const pem = typeof input === "string" ? input : input?.key ? input.key.toString() : input.toString();
 
     const isCert = pem.includes("BEGIN CERTIFICATE");
     const der = pemToDer(pem);
