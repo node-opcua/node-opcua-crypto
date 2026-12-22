@@ -1,4 +1,5 @@
 const crypto = globalThis.crypto;
 const Crypto = globalThis.Crypto;
-export { crypto, Crypto };
+
+export { Crypto, crypto };
 export default globalThis.crypto;

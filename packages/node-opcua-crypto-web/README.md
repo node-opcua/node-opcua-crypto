@@ -30,7 +30,7 @@ package, so webpack 5, Vite/Rollup, esbuild (`--platform=browser`) and Parcel pi
 automatically. Node ignores the condition and keeps the native build — the same source
 file works in both targets.
 
-If you bundle for the browser *without* installing this package, your bundler fails with
+If you bundle for the browser _without_ installing this package, your bundler fails with
 an unresolved `node-opcua-crypto-web`. That is deliberate: it tells you the browser build
 is missing rather than silently bundling the Node one.
 

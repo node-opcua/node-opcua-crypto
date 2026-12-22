@@ -219,11 +219,15 @@ for (const entry of readdirSync(packagesDir)) {
     }
 
     if (undeclared.size === 0) {
-        console.log(`  PASS  all ${pkgImports} bare imports are declared (${dirs.map((d) => path.relative(pkgDir, d)).join(", ")})`);
+        console.log(
+            `  PASS  all ${pkgImports} bare imports are declared (${dirs.map((d) => path.relative(pkgDir, d)).join(", ")})`,
+        );
     } else {
         for (const [key, location] of [...undeclared.entries()].sort()) {
             const specifier = key.slice(key.indexOf("|") + 1);
-            console.log(`  FAIL  "${specifier}" imported at ${location} but not in dependencies/peerDependencies/optionalDependencies`);
+            console.log(
+                `  FAIL  "${specifier}" imported at ${location} but not in dependencies/peerDependencies/optionalDependencies`,
+            );
             failures.push(`${pkgJson.name}: undeclared import "${specifier}" at ${location}`);
         }
     }
@@ -231,7 +235,9 @@ for (const entry of readdirSync(packagesDir)) {
 
 console.log("");
 if (failures.length > 0) {
-    console.log(`check-declared-imports: ${failures.length} undeclared import(s) found. Add the package to the package.json "dependencies" of the listed package.`);
+    console.log(
+        `check-declared-imports: ${failures.length} undeclared import(s) found. Add the package to the package.json "dependencies" of the listed package.`,
+    );
     process.exitCode = 1;
 } else {
     console.log(`check-declared-imports: OK (${scannedFiles} files, ${scannedImports} bare imports checked)`);

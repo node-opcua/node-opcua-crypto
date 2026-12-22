@@ -2,82 +2,82 @@ name: publish
 
 # Controls when the workflow will run
 on:
-  push:
-    tags:
-      - "v*"
-  workflow_dispatch:
-    inputs:
-      dist-tag:
-        description: "dist-tag"
-        required: true
-        default: "latest"
-        type: choice
-        options:
-          - latest
-          - next
-          - rc
-          - beta
-          - alpha
-          - 0.0.0-hack
+    push:
+        tags:
+            - "v*"
+    workflow_dispatch:
+        inputs:
+            dist-tag:
+                description: "dist-tag"
+                required: true
+                default: "latest"
+                type: choice
+                options:
+                    - latest
+                    - next
+                    - rc
+                    - beta
+                    - alpha
+                    - 0.0.0-hack
 
 permissions:
-  id-token: write # Required for OIDC token generation
-  contents: read # Required for actions/checkout
+    id-token: write # Required for OIDC token generation
+    contents: read # Required for actions/checkout
 
 jobs:
-  publish:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
+    publish:
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v7
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          registry-url: "https://registry.npmjs.org"
+            - name: Set up Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  registry-url: "https://registry.npmjs.org"
 
-      - name: Install dependencies
-        run: npm install
+            - name: Install dependencies
+              run: npm install
 
-      - name: Build
-        run: npm run build
+            - name: Build
+              run: npm run build
 
-      # Fails the release before anything reaches npm if the exports map, the files
-      # globs, or the per-condition types regress. Must stay ahead of lerna publish.
-      - name: Check published package shape
-        run: npm run check:package
+            # Fails the release before anything reaches npm if the exports map, the files
+            # globs, or the per-condition types regress. Must stay ahead of lerna publish.
+            - name: Check published package shape
+              run: npm run check:package
 
-      - name: Check browser/node split
-        run: npm run check:browser
+            - name: Check browser/node split
+              run: npm run check:browser
 
-      # Fails the release before anything reaches npm if a shipped file imports an
-      # undeclared package (issue #99 class of bug).
-      - name: Check declared imports
-        run: npm run check:imports
+            # Fails the release before anything reaches npm if a shipped file imports an
+            # undeclared package (issue #99 class of bug).
+            - name: Check declared imports
+              run: npm run check:imports
 
-      - name: Set up Git user
-        run: |
-          git config user.name "${{ github.actor }}"
-          git config user.email "${{ github.actor}}@users.noreply.github.com"
+            - name: Set up Git user
+              run: |
+                  git config user.name "${{ github.actor }}"
+                  git config user.email "${{ github.actor}}@users.noreply.github.com"
 
-      - name: "Setup npm"
-        run: |
-          npm set "//registry.npmjs.org/:_authToken=${{ secrets.NPM_TOKEN }}"
+            - name: "Setup npm"
+              run: |
+                  npm set "//registry.npmjs.org/:_authToken=${{ secrets.NPM_TOKEN }}"
 
-      - name: "detect unwanted changes"
-        run: |
-          git status
-      - name: "stash unwanted changes"
-        run: |
-          git stash
-      - name: Run lerna publish
-        run: |
-          DIST_TAG="${{ github.event.inputs.dist-tag || 'latest' }}"
-          npx lerna publish from-package \
-            --yes \
-            --dist-tag "$DIST_TAG" \
-            --concurrency 1
-        env:
-          NPM_CONFIG_PROVENANCE: true
+            - name: "detect unwanted changes"
+              run: |
+                  git status
+            - name: "stash unwanted changes"
+              run: |
+                  git stash
+            - name: Run lerna publish
+              run: |
+                  DIST_TAG="${{ github.event.inputs.dist-tag || 'latest' }}"
+                  npx lerna publish from-package \
+                    --yes \
+                    --dist-tag "$DIST_TAG" \
+                    --concurrency 1
+              env:
+                  NPM_CONFIG_PROVENANCE: true

@@ -23,7 +23,6 @@ const derCertFile = path.join(fixturesDir, "NodeOPCUA [40BA2E8A5BEEC90067A7E554C
 const crlFile = path.join(fixturesDir, "crl/certificate_revocation_list1_issuer_certificate.der");
 
 describe("Async read functions should produce identical results to sync versions", () => {
-
     it("readCertificateAsync should match readCertificate (PEM)", async () => {
         const sync = readCertificate(pemCertFile);
         const async_ = await readCertificateAsync(pemCertFile);

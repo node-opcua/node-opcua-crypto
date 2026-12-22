@@ -39,8 +39,7 @@ import { createCipheriv, createHmac, randomBytes, timingSafeEqual } from "node:c
 
 /** The URI of a PubSub SecurityPolicy that this module supports. */
 export type PubSubSecurityPolicyUri =
-    | "http://opcfoundation.org/UA/SecurityPolicy#PubSub-Aes128-CTR"
-    | "http://opcfoundation.org/UA/SecurityPolicy#PubSub-Aes256-CTR";
+    "http://opcfoundation.org/UA/SecurityPolicy#PubSub-Aes128-CTR" | "http://opcfoundation.org/UA/SecurityPolicy#PubSub-Aes256-CTR";
 
 /** The lengths in bytes that a PubSub SecurityPolicy fixes. */
 export interface PubSubSecurityPolicyInfo {
