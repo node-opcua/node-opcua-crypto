@@ -29,10 +29,10 @@
         "node": ">15.0"
     },
     "dependencies": {
-        "@peculiar/webcrypto": "^1.7.1",
-        "@peculiar/x509": "^2.1.0",
+        "@peculiar/webcrypto": "^2.0.0",
+        "@peculiar/x509": "^3.1.0",
         "@types/jsrsasign": "^10.5.15",
-        "@types/node": "^24.19.2",
+        "@types/node": "^24.19.5",
         "cross-env": "^10.1.0",
         "jsrsasign": "^11.1.5",
         "lorem-ipsum": "^3.0.0",
@@ -48,9 +48,9 @@
         "url": "https://github.com/node-opcua/node-opcua-crypto/issues"
     },
     "devDependencies": {
-        "@peculiar/asn1-pfx": "^2.11.0",
-        "@peculiar/asn1-schema": "^2.11.0",
-        "@vitest/coverage-v8": "^5.0.4",
-        "asn1js": "^3.0.10"
+        "@peculiar/asn1-pfx": "^3.2.0",
+        "@peculiar/asn1-schema": "^3.2.0",
+        "@vitest/coverage-v8": "^5.1.2",
+        "asn1js": "^4.1.0"
     }
 }

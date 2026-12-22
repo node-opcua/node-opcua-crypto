@@ -75,7 +75,7 @@
         "node": ">=18.0"
     },
     "devDependencies": {
-        "@types/node": "^24.19.2",
+        "@types/node": "^24.19.5",
         "@types/sshpk": "^1.17.5",
         "assert": "^2.1.0",
         "buffer": "^6.0.3",
@@ -83,21 +83,21 @@
         "crypto-browserify": "^3.12.1",
         "events": "^3.3.0",
         "stream-browserify": "^3.0.0",
-        "string_decoder": "^1.3.0",
+        "string_decoder": "^1.4.0",
         "util": "^0.12.5",
         "vm-browserify": "^1.1.2"
     },
     "dependencies": {
-        "@peculiar/asn1-cms": "^2.11.0",
-        "@peculiar/asn1-pfx": "^2.11.0",
-        "@peculiar/asn1-pkcs8": "^2.11.0",
-        "@peculiar/asn1-pkcs9": "^2.11.0",
-        "@peculiar/asn1-rsa": "^2.11.0",
-        "@peculiar/asn1-schema": "^2.11.0",
-        "@peculiar/asn1-x509": "^2.11.0",
-        "@peculiar/webcrypto": "^1.7.1",
-        "@peculiar/x509": "^2.1.0",
-        "asn1js": "^3.0.10",
+        "@peculiar/asn1-cms": "^3.2.0",
+        "@peculiar/asn1-pfx": "^3.2.0",
+        "@peculiar/asn1-pkcs8": "^3.2.0",
+        "@peculiar/asn1-pkcs9": "^3.2.0",
+        "@peculiar/asn1-rsa": "^3.2.0",
+        "@peculiar/asn1-schema": "^3.2.0",
+        "@peculiar/asn1-x509": "^3.2.0",
+        "@peculiar/webcrypto": "^2.0.0",
+        "@peculiar/x509": "^3.1.0",
+        "asn1js": "^4.1.0",
         "reflect-metadata": "^0.2.2",
         "sshpk": "^1.18.0"
     },
@@ -123,5 +123,5 @@
         "LICENSE",
         "README.md"
     ],
-    "gitHead": "089c1a602d34d516c64a447c66731dd0f96a7f4a"
+    "gitHead": "e00b65f749dba61303e2879cea7d823d10ea495c"
 }
