@@ -18,7 +18,7 @@ Run from the repo root:
 - `npm run build` — builds crypto → web → test, in that order (the web build
   rolls up types from the crypto `dist/`, so the order matters).
 - `npm test` — vitest suite in `packages/node-opcua-crypto-test`.
-  Expected: 49/49 files, 655 passed, 4 skipped (the skips are intentional).
+  Expected: 50/50 files, 662 passed, 4 skipped (the skips are intentional).
 - `npx biome check` — lint + format + assists; must be clean.
 
 ## Releases
