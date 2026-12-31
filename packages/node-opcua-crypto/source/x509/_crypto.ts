@@ -3,6 +3,7 @@ import { Crypto as PeculiarWebCrypto } from "@peculiar/webcrypto";
 // @peculiar/x509 v2+ uses tsyringe which requires this polyfill
 import "reflect-metadata";
 import * as x509 from "@peculiar/x509";
+import { container } from "tsyringe";
 
 const doDebug = false;
 
@@ -34,6 +35,8 @@ export function getCrypto(): PeculiarWebCrypto | typeof nativeCrypto {
     return _crypto || crypto || nativeCrypto;
 }
 export * as x509 from "@peculiar/x509";
+/** The container where each copy of `@peculiar/x509` registers its signature formatters. */
+export { container };
 
 /**
  * True when `node:crypto` is the real one, backed by OpenSSL, and not the

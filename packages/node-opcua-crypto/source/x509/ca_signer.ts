@@ -21,7 +21,7 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // ---------------------------------------------------------------------------------------------------------------------
 import { buildPublicKey } from "./_build_public_key.js";
-import { assertUsablePublicKey, getCrypto, x509 } from "./_crypto.js";
+import { assertUsablePublicKey, container, getCrypto, x509 } from "./_crypto.js";
 import { type EdDsaKeyName, edDsaKeyNameOfAlgorithm, isEdDsaKeyName, signingAlgorithmOfKey } from "./_key_algorithm.js";
 
 /**
@@ -137,13 +137,28 @@ const WEBCRYPTO_CURVES: ReadonlySet<string> = new Set(["P-256", "P-384", "P-521"
  * It knows the names of the brainpool curves and not their sizes: without
  * this, it cuts a brainpoolP384r1 or brainpoolP512r1 signature at 32 bytes
  * and produces a certificate whose signature does not verify.
+ *
+ * An application can load its own copy of `@peculiar/x509`. All the copies
+ * register in the one container of `tsyringe`, each with its own table of
+ * sizes, and the generators use the formatter that was registered last. So
+ * the sizes go in the table of each registered formatter.
  */
 function registerCurveSizes(): void {
+    const tables = new Set([x509.AsnEcSignatureFormatter.namedCurveSize]);
+    if (container.isRegistered(x509.diAsnSignatureFormatter)) {
+        for (const formatter of container.resolveAll<x509.IAsnSignatureFormatter>(x509.diAsnSignatureFormatter)) {
+            const { namedCurveSize } = formatter.constructor as Partial<typeof x509.AsnEcSignatureFormatter>;
+            if (namedCurveSize) {
+                tables.add(namedCurveSize);
+            }
+        }
+    }
     // set, and not "set when missing": a size is a fact about the curve,
     // and a wrong one already there would corrupt every signature in silence
-    const sizes = x509.AsnEcSignatureFormatter.namedCurveSize;
-    for (const [namedCurve, size] of Object.entries(ECDSA_COORDINATE_BYTES)) {
-        sizes.set(namedCurve, size);
+    for (const sizes of tables) {
+        for (const [namedCurve, size] of Object.entries(ECDSA_COORDINATE_BYTES)) {
+            sizes.set(namedCurve, size);
+        }
     }
 }
 
